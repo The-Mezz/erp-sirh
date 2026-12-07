@@ -41,13 +41,13 @@ public class LeaveController {
         Authentication auth,
         @Valid @RequestBody CreateLeaveRequest request
     ) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(leaveService.submitRequest(auth.getName(), request));
+        return ResponseEntity.status(HttpStatus.CREATED).body(leaveService.submitRequest(auth, request));
     }
 
     @GetMapping
     @PreAuthorize("hasAnyRole('ADMIN', 'HR_DIRECTOR', 'HR_MANAGER', 'MANAGER')")
-    public List<LeaveResponse> getAllRequests(@RequestParam(required = false) LeaveStatus status) {
-        return leaveService.getAllRequests(status);
+    public List<LeaveResponse> getAllRequests(Authentication auth, @RequestParam(required = false) LeaveStatus status) {
+        return leaveService.getAllRequests(auth, status);
     }
 
     @PatchMapping("/{id}/manager-review")
@@ -57,7 +57,7 @@ public class LeaveController {
         Authentication auth,
         @Valid @RequestBody DecisionRequest decision
     ) {
-        return ResponseEntity.ok(leaveService.managerReview(id, auth.getName(), decision));
+        return ResponseEntity.ok(leaveService.managerReview(id, auth, decision));
     }
 
     @PatchMapping("/{id}/hr-approve")
@@ -67,6 +67,6 @@ public class LeaveController {
         Authentication auth,
         @Valid @RequestBody DecisionRequest decision
     ) {
-        return ResponseEntity.ok(leaveService.hrFinalApproval(id, auth.getName(), decision));
+        return ResponseEntity.ok(leaveService.hrFinalApproval(id, auth, decision));
     }
 }

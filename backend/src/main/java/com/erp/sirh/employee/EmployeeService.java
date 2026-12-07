@@ -34,6 +34,28 @@ public class EmployeeService {
         return list.stream().map(this::toResponse).toList();
     }
 
+    /** Manager : lui-même + ses subordonnés directs. */
+    @Transactional(readOnly = true)
+    public List<EmployeeResponse> getSelfAndTeam(String managerEmail, Long departmentId) {
+        Employee me = employeeRepository.findByUserEmail(managerEmail).orElse(null);
+        if (me == null) {
+            return List.of();
+        }
+        java.util.List<Employee> list = new java.util.ArrayList<>();
+        list.add(me);
+        list.addAll(employeeRepository.findByManagerId(me.getId()));
+        return list.stream()
+            .filter(e -> departmentId == null || (e.getDepartment() != null && departmentId.equals(e.getDepartment().getId())))
+            .map(this::toResponse)
+            .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Employee getEntity(Long id) {
+        return employeeRepository.findById(id)
+            .orElseThrow(() -> new ResourceNotFoundException("Employé introuvable : ID " + id));
+    }
+
     @Transactional(readOnly = true)
     public EmployeeResponse getEmployeeById(Long id) {
         Employee emp = employeeRepository.findById(id)

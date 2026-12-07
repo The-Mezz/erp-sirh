@@ -7,6 +7,7 @@ import com.erp.sirh.training.TrainingEnums.*;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import com.erp.sirh.security.AccessScope;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -27,6 +28,7 @@ public class TrainingController {
     private final TrainingRepository trainingRepository;
     private final TrainingEnrollmentRepository enrollmentRepository;
     private final EmployeeRepository employeeRepository;
+    private final AccessScope accessScope;
 
     public record TrainingRequest(
         @NotBlank String title,
@@ -79,12 +81,16 @@ public class TrainingController {
     @Transactional
     public ResponseEntity<EnrollmentResponse> enrollEmployee(
         @PathVariable Long trainingId,
-        @PathVariable Long employeeId
+        @PathVariable Long employeeId,
+        Authentication auth
     ) {
         Training t = trainingRepository.findById(trainingId)
             .orElseThrow(() -> new ResourceNotFoundException("Formation introuvable : ID " + trainingId));
         Employee emp = employeeRepository.findById(employeeId)
             .orElseThrow(() -> new ResourceNotFoundException("Employé introuvable : ID " + employeeId));
+        if (!accessScope.isSelf(auth, emp)) {
+            accessScope.requireCanManage(auth, emp);
+        }
 
         if (enrollmentRepository.existsByTrainingIdAndEmployeeId(trainingId, employeeId)) {
             throw new IllegalArgumentException("Cet employé est déjà inscrit à cette formation");

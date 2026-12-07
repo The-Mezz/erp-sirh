@@ -4,7 +4,9 @@ import com.erp.sirh.attendance.AttendanceDtos.*;
 import com.erp.sirh.common.ResourceNotFoundException;
 import com.erp.sirh.employee.Employee;
 import com.erp.sirh.employee.EmployeeRepository;
+import com.erp.sirh.security.AccessScope;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,11 +23,12 @@ public class AttendanceService {
 
     private final AttendanceRepository attendanceRepository;
     private final EmployeeRepository employeeRepository;
+    private final AccessScope accessScope;
 
     @Transactional
-    public AttendanceResponse checkIn(String email, CheckInRequest req) {
+    public AttendanceResponse checkIn(Authentication auth, CheckInRequest req) {
         Long targetEmployeeId = (req != null) ? req.employeeId() : null;
-        Employee emp = resolveTargetEmployee(email, targetEmployeeId);
+        Employee emp = resolveTargetEmployee(auth, targetEmployeeId);
         LocalDate today = LocalDate.now();
 
         if (attendanceRepository.findByEmployeeIdAndWorkDate(emp.getId(), today).isPresent()) {
@@ -49,9 +52,9 @@ public class AttendanceService {
     }
 
     @Transactional
-    public AttendanceResponse checkOut(String email, CheckOutRequest req) {
+    public AttendanceResponse checkOut(Authentication auth, CheckOutRequest req) {
         Long targetEmployeeId = (req != null) ? req.employeeId() : null;
-        Employee emp = resolveTargetEmployee(email, targetEmployeeId);
+        Employee emp = resolveTargetEmployee(auth, targetEmployeeId);
         LocalDate today = LocalDate.now();
 
         Attendance attendance = attendanceRepository.findByEmployeeIdAndWorkDate(emp.getId(), today)
@@ -104,6 +107,21 @@ public class AttendanceService {
             .toList();
     }
 
+    /** Manager : présences du jour pour lui-même et ses subordonnés directs. */
+    @Transactional(readOnly = true)
+    public List<AttendanceResponse> getTeamAttendancesByDate(String managerEmail, LocalDate date) {
+        Employee me = employeeRepository.findByUserEmail(managerEmail).orElse(null);
+        if (me == null) {
+            return List.of();
+        }
+        LocalDate target = (date != null) ? date : LocalDate.now();
+        return attendanceRepository.findByWorkDateOrderByEmployeeIdAsc(target).stream()
+            .filter(a -> a.getEmployee() != null && (me.getId().equals(a.getEmployee().getId())
+                || (a.getEmployee().getManager() != null && me.getId().equals(a.getEmployee().getManager().getId()))))
+            .map(this::toResponse)
+            .toList();
+    }
+
     private void computeHours(Attendance att) {
         if (att.getCheckIn() != null && att.getCheckOut() != null && !att.getCheckOut().isBefore(att.getCheckIn())) {
             long minutes = Duration.between(att.getCheckIn(), att.getCheckOut()).toMinutes();
@@ -119,14 +137,22 @@ public class AttendanceService {
         }
     }
 
-    private Employee resolveTargetEmployee(String email, Long employeeId) {
-        if (employeeId != null) {
-            return employeeRepository.findById(employeeId)
+    /**
+     * Pointage pour soi-même, ou pour un autre employé si l'utilisateur est RH
+     * ou manager direct de cet employé.
+     */
+    private Employee resolveTargetEmployee(Authentication auth, Long employeeId) {
+        Employee self = employeeRepository.findByUserEmail(auth.getName()).orElse(null);
+        if (employeeId != null && (self == null || !employeeId.equals(self.getId()))) {
+            Employee target = employeeRepository.findById(employeeId)
                 .orElseThrow(() -> new ResourceNotFoundException("Employé introuvable : ID " + employeeId));
+            accessScope.requireCanManage(auth, target);
+            return target;
         }
-        return employeeRepository.findByUserEmail(email)
-            .orElseGet(() -> employeeRepository.findAll().stream().findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("Aucun employé enregistré. Veuillez d'abord créer un employé.")));
+        if (self == null) {
+            throw new IllegalArgumentException("Aucune fiche employé n'est liée à votre compte : choisissez un employé.");
+        }
+        return self;
     }
 
     private AttendanceResponse toResponse(Attendance a) {

@@ -12,12 +12,25 @@ const leaveBadge: Record<LeaveStatus, string> = {
   CANCELLED: 'bg-slate-100 text-slate-600 border-slate-200',
 };
 
+/** Jours ouvrables (tous sauf le dimanche), même règle que le backend. */
 function computeInclusiveDays(start: string, end: string): string {
-  if (!start || !end) return '1';
-  const s = new Date(start);
-  const e = new Date(end);
-  const diff = Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-  return diff >= 1 ? String(diff) : '1';
+  if (!start || !end || end < start) return '1';
+  const cursor = new Date(`${start}T00:00:00Z`);
+  const last = new Date(`${end}T00:00:00Z`);
+  let days = 0;
+  while (cursor <= last) {
+    if (cursor.getUTCDay() !== 0) days += 1;
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return String(Math.max(days, 0));
+}
+
+/** Aujourd'hui, ou lundi si l'on est dimanche (jour non ouvrable). */
+function defaultLeaveDate(): string {
+  const d = new Date();
+  if (d.getDay() === 0) d.setDate(d.getDate() + 1);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 export default function LeavesPage() {
@@ -34,8 +47,8 @@ export default function LeavesPage() {
   const [success, setSuccess] = useState('');
 
   const [leaveTypeId, setLeaveTypeId] = useState('');
-  const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
-  const [endDate, setEndDate] = useState(new Date().toISOString().slice(0, 10));
+  const [startDate, setStartDate] = useState(defaultLeaveDate);
+  const [endDate, setEndDate] = useState(defaultLeaveDate);
   const [totalDays, setTotalDays] = useState('1');
   const [reason, setReason] = useState('');
 
@@ -217,7 +230,7 @@ export default function LeavesPage() {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Nombre de jours *</label>
+            <label className="block text-xs font-medium text-slate-600 mb-1" title="Jours ouvrables, dimanche exclu">Jours ouvrables *</label>
             <input
               type="number"
               step="0.5"

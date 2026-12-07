@@ -4,13 +4,18 @@ import com.erp.sirh.common.ResourceNotFoundException;
 import com.erp.sirh.employee.Employee;
 import com.erp.sirh.employee.EmployeeRepository;
 import com.erp.sirh.leave.LeaveDtos.*;
+import com.erp.sirh.security.AccessScope;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -20,6 +25,11 @@ public class LeaveService {
     private final LeaveBalanceRepository leaveBalanceRepository;
     private final LeaveRequestRepository leaveRequestRepository;
     private final EmployeeRepository employeeRepository;
+    private final AccessScope accessScope;
+
+    /** Statuts qui réservent des jours : une nouvelle demande ne peut pas les chevaucher. */
+    private static final Set<LeaveStatus> ACTIVE_STATUSES =
+        EnumSet.of(LeaveStatus.PENDING, LeaveStatus.APPROVED_BY_MANAGER, LeaveStatus.APPROVED);
 
     @Transactional(readOnly = true)
     public List<LeaveType> getAllLeaveTypes() {
@@ -29,9 +39,6 @@ public class LeaveService {
     @Transactional
     public List<LeaveBalanceResponse> getMyBalances(String email, Integer year) {
         Employee emp = employeeRepository.findByUserEmail(email).orElse(null);
-        if (emp == null) {
-            emp = employeeRepository.findAll().stream().findFirst().orElse(null);
-        }
         if (emp == null) {
             return List.of();
         }
@@ -43,19 +50,28 @@ public class LeaveService {
     }
 
     @Transactional
-    public LeaveResponse submitRequest(String email, CreateLeaveRequest req) {
+    public LeaveResponse submitRequest(Authentication auth, CreateLeaveRequest req) {
         if (req.endDate().isBefore(req.startDate())) {
             throw new IllegalArgumentException("La date de fin doit être postérieure ou égale à la date de début");
         }
 
+        Employee self = employeeRepository.findByUserEmail(auth.getName()).orElse(null);
         Employee emp;
-        if (req.employeeId() != null) {
+        if (req.employeeId() != null && (self == null || !req.employeeId().equals(self.getId()))) {
             emp = employeeRepository.findById(req.employeeId())
                 .orElseThrow(() -> new ResourceNotFoundException("Employé introuvable : ID " + req.employeeId()));
+            accessScope.requireCanManage(auth, emp);
+        } else if (self != null) {
+            emp = self;
         } else {
-            emp = employeeRepository.findByUserEmail(email)
-                .orElseGet(() -> employeeRepository.findAll().stream().findFirst()
-                    .orElseThrow(() -> new IllegalArgumentException("Aucun employé disponible. Veuillez d'abord créer un employé.")));
+            throw new IllegalArgumentException("Aucune fiche employé n'est liée à votre compte : choisissez un employé.");
+        }
+
+        BigDecimal totalDays = LeaveDays.resolve(
+            req.startDate(), req.endDate(), req.totalDays(), accessScope.hasCompanyWideAccess(auth));
+
+        if (leaveRequestRepository.existsOverlapping(emp.getId(), req.startDate(), req.endDate(), ACTIVE_STATUSES)) {
+            throw new IllegalArgumentException("Une demande de congé existe déjà sur tout ou partie de cette période");
         }
 
         LeaveType leaveType = leaveTypeRepository.findById(req.leaveTypeId())
@@ -68,7 +84,7 @@ public class LeaveService {
             .findByEmployeeIdAndLeaveTypeIdAndYear(emp.getId(), leaveType.getId(), year)
             .orElseThrow(() -> new ResourceNotFoundException("Solde introuvable"));
 
-        if (balance.getRemainingDays().compareTo(req.totalDays()) < 0) {
+        if (balance.getRemainingDays().compareTo(totalDays) < 0) {
             throw new IllegalArgumentException("Solde insuffisant : " + balance.getRemainingDays() + " jours restants");
         }
 
@@ -77,7 +93,7 @@ public class LeaveService {
             .leaveType(leaveType)
             .startDate(req.startDate())
             .endDate(req.endDate())
-            .totalDays(req.totalDays())
+            .totalDays(totalDays)
             .reason(req.reason())
             .status(LeaveStatus.PENDING)
             .build();
@@ -97,15 +113,30 @@ public class LeaveService {
     }
 
     @Transactional(readOnly = true)
-    public List<LeaveResponse> getAllRequests(LeaveStatus status) {
-        List<LeaveRequest> list = (status != null)
-            ? leaveRequestRepository.findByStatusOrderByCreatedAtDesc(status)
-            : leaveRequestRepository.findAll();
+    public List<LeaveResponse> getAllRequests(Authentication auth, LeaveStatus status) {
+        List<LeaveRequest> list;
+        if (accessScope.hasCompanyWideAccess(auth)) {
+            list = (status != null)
+                ? leaveRequestRepository.findByStatusOrderByCreatedAtDesc(status)
+                : leaveRequestRepository.findAll();
+        } else {
+            // Manager : uniquement les demandes de son équipe directe et les siennes
+            Employee me = accessScope.currentEmployee(auth).orElse(null);
+            if (me == null) {
+                return List.of();
+            }
+            List<LeaveRequest> team = new java.util.ArrayList<>(
+                leaveRequestRepository.findByEmployeeManagerIdOrderByCreatedAtDesc(me.getId()));
+            team.addAll(leaveRequestRepository.findByEmployeeIdOrderByCreatedAtDesc(me.getId()));
+            list = team.stream()
+                .filter(lr -> status == null || lr.getStatus() == status)
+                .toList();
+        }
         return list.stream().map(this::toLeaveResponse).toList();
     }
 
     @Transactional
-    public LeaveResponse managerReview(Long requestId, String managerEmail, DecisionRequest decision) {
+    public LeaveResponse managerReview(Long requestId, Authentication auth, DecisionRequest decision) {
         LeaveRequest lr = leaveRequestRepository.findById(requestId)
             .orElseThrow(() -> new ResourceNotFoundException("Demande de congé introuvable : ID " + requestId));
 
@@ -113,7 +144,13 @@ public class LeaveService {
             throw new IllegalArgumentException("Seule une demande en attente (PENDING) peut être traitée par le manager");
         }
 
-        Employee approver = employeeRepository.findByUserEmail(managerEmail).orElse(null);
+        accessScope.requireNotSelf(auth, lr.getEmployee(), "Vous ne pouvez pas valider votre propre demande de congé.");
+        // ADMIN / HR_DIRECTOR peuvent donner l'avis manager pour tout le monde ; un MANAGER seulement pour son équipe
+        if (!AccessScope.hasAnyRole(auth, "ADMIN", "HR_DIRECTOR") && !accessScope.isDirectManagerOf(auth, lr.getEmployee())) {
+            throw new AccessDeniedException("Cette demande ne concerne pas un membre de votre équipe.");
+        }
+
+        Employee approver = employeeRepository.findByUserEmail(auth.getName()).orElse(null);
         lr.setApprovedBy(approver);
         lr.setManagerComment(decision.comment());
         lr.setStatus(Boolean.TRUE.equals(decision.approved()) ? LeaveStatus.APPROVED_BY_MANAGER : LeaveStatus.REJECTED);
@@ -122,7 +159,7 @@ public class LeaveService {
     }
 
     @Transactional
-    public LeaveResponse hrFinalApproval(Long requestId, String hrEmail, DecisionRequest decision) {
+    public LeaveResponse hrFinalApproval(Long requestId, Authentication auth, DecisionRequest decision) {
         LeaveRequest lr = leaveRequestRepository.findById(requestId)
             .orElseThrow(() -> new ResourceNotFoundException("Demande de congé introuvable : ID " + requestId));
 
@@ -130,7 +167,9 @@ public class LeaveService {
             throw new IllegalArgumentException("Cette demande a déjà été clôturée (" + lr.getStatus() + ")");
         }
 
-        Employee approver = employeeRepository.findByUserEmail(hrEmail).orElse(null);
+        accessScope.requireNotSelf(auth, lr.getEmployee(), "Vous ne pouvez pas valider votre propre demande de congé.");
+
+        Employee approver = employeeRepository.findByUserEmail(auth.getName()).orElse(null);
         lr.setApprovedBy(approver);
         lr.setHrComment(decision.comment());
 

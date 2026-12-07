@@ -21,7 +21,7 @@ public class LeaveDtos {
         @NotNull(message = "La date de fin est obligatoire")
         LocalDate endDate,
 
-        @NotNull(message = "Le nombre de jours est obligatoire")
+        /** Optionnel : calculé à partir des dates (jours ouvrables) s'il est absent. */
         @Positive(message = "Le nombre de jours doit être supérieur à 0")
         BigDecimal totalDays,
 

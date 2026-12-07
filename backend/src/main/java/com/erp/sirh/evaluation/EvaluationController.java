@@ -8,6 +8,7 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import com.erp.sirh.security.AccessScope;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -28,6 +29,7 @@ public class EvaluationController {
 
     private final EvaluationRepository evaluationRepository;
     private final EmployeeRepository employeeRepository;
+    private final AccessScope accessScope;
 
     public record CreateEvaluationRequest(
         @NotNull Long employeeId,
@@ -59,8 +61,19 @@ public class EvaluationController {
     @GetMapping
     @PreAuthorize("hasAnyRole('ADMIN', 'HR_DIRECTOR', 'HR_MANAGER', 'MANAGER')")
     @Transactional(readOnly = true)
-    public List<EvaluationResponse> getAllEvaluations() {
-        return evaluationRepository.findAll().stream().map(this::toResponse).toList();
+    public List<EvaluationResponse> getAllEvaluations(Authentication auth) {
+        if (accessScope.hasCompanyWideAccess(auth)) {
+            return evaluationRepository.findAll().stream().map(this::toResponse).toList();
+        }
+        // Manager : évaluations de son équipe directe, celles qu'il a rédigées et les siennes
+        return accessScope.currentEmployee(auth)
+            .map(me -> evaluationRepository.findAll().stream()
+                .filter(ev -> me.getId().equals(ev.getEmployee().getId())
+                    || (ev.getEvaluator() != null && me.getId().equals(ev.getEvaluator().getId()))
+                    || accessScope.isDirectManagerOf(auth, ev.getEmployee()))
+                .map(this::toResponse)
+                .toList())
+            .orElseGet(List::of);
     }
 
     @GetMapping("/me")
@@ -82,6 +95,8 @@ public class EvaluationController {
     ) {
         Employee emp = employeeRepository.findById(req.employeeId())
             .orElseThrow(() -> new ResourceNotFoundException("Employé introuvable : ID " + req.employeeId()));
+        accessScope.requireNotSelf(auth, emp, "Vous ne pouvez pas rédiger votre propre évaluation.");
+        accessScope.requireCanManage(auth, emp);
 
         Employee evaluator = (req.evaluatorId() != null)
             ? employeeRepository.findById(req.evaluatorId())

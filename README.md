@@ -37,7 +37,7 @@ Application web full-stack de gestion des ressources humaines et de la paie, con
 
 - **Organisation & Référentiel** : gestion des départements, des postes et des fourchettes salariales.
 - **Dossiers Collaborateurs & Contrats** : fiches employés (`EMP-XXX`), numéro CNSS, RIB, gestion des contrats (CDI, CDD, STAGE, FREELANCE) avec désactivation automatique des contrats précédents.
-- **Temps & Absences** : pointage quotidien (`PRESENT`, `REMOTE`, `ABSENT`, `LEAVE`) avec calcul des heures travaillées et validation des congés à deux niveaux (Manager N+1 → Direction RH).
+- **Temps & Absences** : pointage quotidien (`PRESENT`, `REMOTE`, `ABSENT`, `LEAVE`) avec calcul des heures travaillées et validation des congés à deux niveaux (Manager N+1 → Direction RH). Le nombre de jours est calculé en jours ouvrables (dimanche exclu) ; les RH peuvent le réduire pour un jour férié. Deux demandes actives d'un même employé ne peuvent pas se chevaucher, et personne ne valide sa propre demande.
 - **Paie & Export PDF** : calcul automatique du salaire brut vers le net selon les règles marocaines (CNSS, AMO, Impôt sur le Revenu, charges de famille), suivi des statuts (`DRAFT` → `VALIDATED` → `PAID`, un bulletin payé est verrouillé) et téléchargement du bulletin en PDF A4.
 - **Recrutement, Formations & Évaluations** : offres d'emploi, candidatures, catalogue de formations et évaluations annuelles.
 - **Administration & Sécurité** : création des comptes utilisateurs et attribution des rôles RBAC depuis l'interface d'administration.
@@ -52,7 +52,7 @@ Application web full-stack de gestion des ressources humaines et de la paie, con
 | `ROLE_HR_DIRECTOR` | Supervision globale RH, validation finale des congés, paie, reporting et gestion des accès |
 | `ROLE_HR_MANAGER` | Gestion des départements, postes, employés, contrats, recrutement et formations |
 | `ROLE_PAYROLL_MANAGER` | Génération, calcul, validation et paiement des bulletins de paie |
-| `ROLE_MANAGER` | Validation N+1 des demandes de congés et évaluations d'équipe |
+| `ROLE_MANAGER` | Validation N+1 des demandes de congés et évaluations **de son équipe directe uniquement** (employés dont il est le manager) |
 | `ROLE_EMPLOYEE` | Espace self-service : pointage, demandes de congés, consultation et export PDF de ses bulletins |
 
 ### Rôles personnalisés
@@ -185,7 +185,7 @@ L'image Docker du backend est construite avec `-DskipTests` : lancez `./mvnw tes
 2. **Démarrage** : `docker compose up -d --build`. Au premier lancement, connectez-vous avec le compte admin et changez son mot de passe.
 3. **HTTPS** : placez un reverse proxy TLS (Caddy, Traefik ou Nginx + Let's Encrypt) devant le port `80`, ou ajoutez un bloc `listen 443 ssl` dans `frontend/nginx.conf`. Les jetons JWT ne doivent pas circuler en clair.
 4. **Ports** : seul le port `80` (ou `443`) doit être ouvert dans le pare-feu. L'API et PostgreSQL sont déjà liés à `127.0.0.1`.
-5. **Limitation des connexions** : 10 tentatives par minute et par IP sur `/api/auth/login`. L'IP réelle est lue dans l'en-tête `X-Real-IP` posé par Nginx. Si vous ajoutez un autre proxy devant, il doit transmettre l'adresse du client à Nginx (`set_real_ip_from` / `real_ip_header`).
+5. **Limitation des connexions** : 10 échecs de connexion par minute et par IP sur `/api/auth/login` (les connexions réussies ne sont pas comptées, pour ne pas bloquer un bureau entier derrière une même IP). L'IP réelle est lue dans l'en-tête `X-Real-IP` posé par Nginx. Si vous ajoutez un autre proxy devant, il doit transmettre l'adresse du client à Nginx (`set_real_ip_from` / `real_ip_header`).
 6. **Sauvegardes** :
    ```bash
    docker compose exec -T postgres pg_dump -U postgres erp_sirh > backup_$(date +%F).sql

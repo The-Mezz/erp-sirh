@@ -1,5 +1,6 @@
 package com.erp.sirh.security;
 
+import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockFilterChain;
@@ -12,23 +13,44 @@ class LoginRateLimitFilterTest {
 
     private final LoginRateLimitFilter filter = new LoginRateLimitFilter();
 
-    private int login(String remoteAddr, String realIp, String forwardedFor) throws Exception {
+    /** Simule l'authentification : 200 si le mot de passe est bon, 401 sinon. */
+    private int attempt(String remoteAddr, String realIp, String forwardedFor, boolean success) throws Exception {
         MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/auth/login");
         req.setRemoteAddr(remoteAddr);
         if (realIp != null) req.addHeader("X-Real-IP", realIp);
         if (forwardedFor != null) req.addHeader("X-Forwarded-For", forwardedFor);
         MockHttpServletResponse res = new MockHttpServletResponse();
-        filter.doFilter(req, res, new MockFilterChain());
+        filter.doFilter(req, res, (rq, rs) -> {
+            if (!success) ((HttpServletResponse) rs).setStatus(401);
+        });
         return res.getStatus();
     }
 
+    private int login(String remoteAddr, String realIp, String forwardedFor) throws Exception {
+        return attempt(remoteAddr, realIp, forwardedFor, false);
+    }
+
     @Test
-    @DisplayName("Au-delà de 10 tentatives par minute, la connexion renvoie 429")
-    void blocksAfterTenAttempts() throws Exception {
+    @DisplayName("Au-delà de 10 échecs par minute, la connexion renvoie 429")
+    void blocksAfterTenFailedAttempts() throws Exception {
         for (int i = 0; i < 10; i++) {
-            assertThat(login("203.0.113.5", null, null)).isEqualTo(200);
+            assertThat(login("203.0.113.5", null, null)).isEqualTo(401);
         }
         assertThat(login("203.0.113.5", null, null)).isEqualTo(429);
+        // même un bon mot de passe est refusé pendant le blocage
+        assertThat(attempt("203.0.113.5", null, null, true)).isEqualTo(429);
+    }
+
+    @Test
+    @DisplayName("Les connexions réussies ne consomment pas le quota (bureau derrière un NAT)")
+    void successfulLoginsAreNotCounted() throws Exception {
+        for (int i = 0; i < 50; i++) {
+            assertThat(attempt("203.0.113.8", null, null, true)).isEqualTo(200);
+        }
+        for (int i = 0; i < 9; i++) {
+            assertThat(login("203.0.113.8", null, null)).isEqualTo(401);
+        }
+        assertThat(attempt("203.0.113.8", null, null, true)).isEqualTo(200);
     }
 
     @Test

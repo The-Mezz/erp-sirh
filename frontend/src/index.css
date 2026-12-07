@@ -1,1 +1,291 @@
 @import "tailwindcss";
+
+/*
+ * ERP · SIRH design system
+ * Calm, minimal, Apple-like: system font, neutral surfaces, one indigo accent taken from the logo,
+ * muted status colours, soft borders. Light and dark themes switch with the
+ * `dark` class on <html> (see src/theme.ts).
+ *
+ * The pages use Tailwind palette classes (slate, indigo, emerald...). Instead of
+ * rewriting every class, each palette below points at a theme variable, so the
+ * whole app follows the design tokens and the dark theme automatically.
+ */
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  /* Three weights only: 400 / 500 / 600 */
+  --font-weight-bold: 600;
+  --font-weight-extrabold: 600;
+  --font-weight-black: 600;
+
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.4;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1rem;
+  --text-base--line-height: 1.55;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.25;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.25;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 1.25;
+
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+
+  --shadow-xs: var(--shadow-soft);
+  --shadow-sm: var(--shadow-soft);
+  --shadow: var(--shadow-soft);
+
+  /* Neutrals */
+  --color-white: #ffffff;
+  --color-slate-50: var(--n-50);
+  --color-slate-100: var(--n-100);
+  --color-slate-200: var(--n-200);
+  --color-slate-300: var(--n-300);
+  --color-slate-400: var(--n-400);
+  --color-slate-500: var(--n-500);
+  --color-slate-600: var(--n-600);
+  --color-slate-700: var(--n-700);
+  --color-slate-800: var(--n-800);
+  --color-slate-900: var(--n-900);
+
+  /* Single accent: indigo, blue and sky all resolve to it */
+  --color-indigo-50: var(--a-50);
+  --color-indigo-100: var(--a-100);
+  --color-indigo-200: var(--a-200);
+  --color-indigo-300: var(--a-300);
+  --color-indigo-400: var(--a-400);
+  --color-indigo-500: var(--a-500);
+  --color-indigo-600: var(--a-600);
+  --color-indigo-700: var(--a-700);
+  --color-indigo-800: var(--a-800);
+  --color-indigo-900: var(--a-900);
+  --color-sky-50: var(--a-50);
+  --color-sky-100: var(--a-100);
+  --color-sky-200: var(--a-200);
+  --color-sky-600: var(--a-600);
+  --color-sky-700: var(--a-700);
+  --color-blue-50: var(--a-50);
+  --color-blue-600: var(--a-600);
+  --color-blue-700: var(--a-700);
+
+  /* Status colours, muted */
+  --color-emerald-50: var(--ok-50);
+  --color-emerald-100: var(--ok-50);
+  --color-emerald-200: var(--ok-200);
+  --color-emerald-600: var(--ok-600);
+  --color-emerald-700: var(--ok-700);
+  --color-teal-50: var(--ok-50);
+  --color-teal-600: var(--ok-600);
+  --color-amber-50: var(--warn-50);
+  --color-amber-200: var(--warn-200);
+  --color-amber-600: var(--warn-600);
+  --color-amber-700: var(--warn-700);
+  --color-orange-50: var(--warn-50);
+  --color-orange-200: var(--warn-200);
+  --color-orange-700: var(--warn-700);
+  --color-rose-50: var(--bad-50);
+  --color-rose-200: var(--bad-200);
+  --color-rose-300: var(--bad-200);
+  --color-rose-500: var(--bad-600);
+  --color-rose-600: var(--bad-600);
+  --color-rose-700: var(--bad-700);
+  --color-purple-50: var(--alt-50);
+  --color-purple-200: var(--alt-200);
+  --color-purple-600: var(--alt-700);
+  --color-purple-700: var(--alt-700);
+}
+
+:root {
+  color-scheme: light;
+
+  --n-50: #f6f6f7;   /* canvas */
+  --n-100: #efeff1;
+  --n-200: #e3e3e6;  /* hairlines */
+  --n-300: #d2d2d6;  /* input borders */
+  --n-400: #9d9da4;
+  --n-500: #6e6e75;  /* secondary text */
+  --n-600: #55555b;
+  --n-700: #3d3d42;
+  --n-800: #2a2a2e;
+  --n-900: #1d1d1f;  /* primary text */
+
+  /* Accent: the logo's indigo (#282564 is step 800). */
+  --a-50: #f1f1fa;
+  --a-100: #e4e3f6;
+  --a-200: #cac9ee;
+  --a-300: #a6a4df;
+  --a-400: #7e7bcd;
+  --a-500: #5a57b8;
+  --a-600: #3f3ca0;
+  --a-700: #34318a;
+  --a-800: #282564;
+  --a-900: #1e1c4c;
+  --brand: #282564;
+
+  --ok-50: #eef7f1;  --ok-200: #c9e5d3;  --ok-600: #2f7d52;  --ok-700: #276944;
+  --warn-50: #fbf5e9; --warn-200: #eedbb0; --warn-600: #a0690f; --warn-700: #85570d;
+  --bad-50: #fbefef; --bad-200: #f0cfcf; --bad-600: #b8403f; --bad-700: #9b3534;
+  --alt-50: #f4f1fa; --alt-200: #dcd3ef; --alt-700: #5f4b8b;
+
+  --surface: #ffffff;
+  --sidebar: #fbfbfb;
+  --focus: color-mix(in srgb, var(--a-600) 35%, transparent);
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 3px rgba(0, 0, 0, 0.03);
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* Neutrals inverted: low glare, never pure black or pure white */
+  --n-50: #161618;
+  --n-100: #232326;
+  --n-200: #2e2e32;
+  --n-300: #3c3c41;
+  --n-400: #6c6c74;
+  --n-500: #9a9aa2;
+  --n-600: #b2b2b9;
+  --n-700: #c6c6cc;
+  --n-800: #dadade;
+  --n-900: #ebebee;
+
+  --a-50: #1c1b33;
+  --a-100: #23223f;
+  --a-200: #302e5a;
+  --a-300: #403d7c;
+  --a-400: #706dd2;
+  --a-500: #6764cb;
+  --a-600: #5552bf;
+  --a-700: #6966cc;
+  --a-800: #bcbaf2;
+  --a-900: #d3d2f7;
+  --brand: #1f1d45;
+
+  --ok-50: #15241b;  --ok-200: #24412f;  --ok-600: #2f7a50;  --ok-700: #3a8a5d;
+  --warn-50: #2a2213; --warn-200: #4a3a1a; --warn-600: #93651a; --warn-700: #a67420;
+  --bad-50: #2c1819; --bad-200: #4e2a2a; --bad-600: #a8403f; --bad-700: #b54a49;
+  --alt-50: #221d2e; --alt-200: #3a3150; --alt-700: #6e5a9c;
+
+  --surface: #1e1e21;
+  --sidebar: #1a1a1c;
+  --focus: color-mix(in srgb, #8b88e0 45%, transparent);
+  --shadow-soft: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/*
+ * In dark mode the same palette step is used both as a button fill and as text.
+ * Fills keep the mid tone; text uses a lighter tone so it stays readable.
+ */
+.dark :is(.text-indigo-600, .text-indigo-700, .text-indigo-800, .text-indigo-900,
+          .text-sky-600, .text-sky-700, .text-blue-600, .text-blue-700) { color: #aeabf0; }
+.dark :is(.text-emerald-600, .text-emerald-700, .text-teal-600) { color: #86c9a2; }
+.dark :is(.text-amber-600, .text-amber-700, .text-orange-700) { color: #e0b76a; }
+.dark :is(.text-rose-500, .text-rose-600, .text-rose-700, .text-rose-300) { color: #ec9a98; }
+.dark :is(.text-purple-600, .text-purple-700) { color: #b9a6e6; }
+.dark .bg-white { background-color: var(--surface); }
+.dark .hover\:bg-white:hover { background-color: var(--surface); }
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background: var(--n-50);
+    color: var(--n-900);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.55;
+  }
+
+  h1, h2, h3, h4 {
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    background-color: var(--surface);
+    color: var(--n-900);
+    transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--n-400);
+  }
+
+  input:focus,
+  select:focus,
+  textarea:focus {
+    outline: none;
+    border-color: var(--a-500);
+    box-shadow: 0 0 0 3px var(--focus);
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--a-600);
+  }
+
+  button,
+  a {
+    transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out;
+  }
+
+  button:focus-visible,
+  a:focus-visible {
+    outline: 2px solid var(--a-500);
+    outline-offset: 2px;
+  }
+
+  table th {
+    font-weight: 500;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--a-600) 25%, transparent);
+  }
+}
+
+/* The logo as a mask: it takes the current text colour, so it works on light, dark and brand surfaces. */
+.brand-mark {
+  display: inline-block;
+  background-color: currentColor;
+  mask: var(--logo) center / contain no-repeat;
+  -webkit-mask: var(--logo) center / contain no-repeat;
+}
+
+/* Invalid fields (set by <Field> after blur or submit). Unlayered, so it wins over utilities. */
+[aria-invalid="true"] { border-color: var(--bad-600); }
+[aria-invalid="true"]:focus { border-color: var(--bad-600); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad-600) 25%, transparent); }
+
+/* Motion tokens: 100 / 150 / 200 / 300 ms, ease-out on enter. Only transform and opacity animate. */
+@keyframes sheet-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pop-in { from { transform: scale(0.98); opacity: 0; } to { transform: none; opacity: 1; } }
+.sheet-slide { animation: sheet-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.sheet-fade { animation: fade-in 200ms ease-out; }
+.sheet-pop { animation: pop-in 150ms ease-out; }
+/* Loaders wait 100ms before showing, so fast loads never flash a skeleton. */
+.skeleton-in { animation: fade-in 150ms ease-out 100ms both; }
+/* Tooltips appear after a short pause so sweeping the pointer across icons stays quiet. */
+.tooltip-in { animation: fade-in 100ms ease-out 300ms both; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

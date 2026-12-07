@@ -1,5 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { LogIn, LogOut, ClipboardEdit, X, Pencil } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ClipboardEdit, Home, LogIn, LogOut, Pencil } from 'lucide-react';
+import {
+  Button, DataTable, EmptyState, Field, IconButton, Notice, Page, Panel, SlideOver, StatusBadge,
+  date, inputCls, selectCls, tdCls, trCls, useTable, type Tone,
+  toolbarControlCls,
+} from '../components/ui';
 import api from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Attendance, AttendanceStatus, Employee } from '../types/sirh';
@@ -12,13 +17,20 @@ const statusLabels: Record<AttendanceStatus, string> = {
   ABSENT: 'Absent',
 };
 
-const attBadge: Record<AttendanceStatus, string> = {
-  PRESENT: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  LATE: 'bg-amber-50 text-amber-700 border-amber-200',
-  REMOTE: 'bg-sky-50 text-sky-700 border-sky-200',
-  ON_LEAVE: 'bg-purple-50 text-purple-700 border-purple-200',
-  ABSENT: 'bg-rose-50 text-rose-700 border-rose-200',
+const statusMap: Record<AttendanceStatus, [string, Tone]> = {
+  PRESENT: ['Présent', 'ok'],
+  LATE: ['En retard', 'warn'],
+  REMOTE: ['Télétravail', 'accent'],
+  ON_LEAVE: ['En congé', 'alt'],
+  ABSENT: ['Absent', 'bad'],
 };
+
+const shiftDay = (d: string, n: number) => {
+  const x = new Date(`${d}T00:00:00Z`);
+  x.setUTCDate(x.getUTCDate() + n);
+  return x.toISOString().slice(0, 10);
+};
+const hhmm = (t?: string | null) => (t ? t.slice(0, 5) : '—');
 
 export default function AttendancesPage() {
   const { user, hasAnyRole } = useAuth();
@@ -31,6 +43,7 @@ export default function AttendancesPage() {
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().slice(0, 10));
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [loading, setLoading] = useState(true);
 
   // Saisie / correction manuelle RH
   const [showManual, setShowManual] = useState(false);
@@ -43,6 +56,18 @@ export default function AttendancesPage() {
     note: '',
   });
   const [manual, setManual] = useState(emptyManual);
+  const table = useTable(
+    records,
+    {
+      employee: (a) => a.employeeFullName,
+      date: (a) => a.workDate,
+      in: (a) => a.checkIn,
+      out: (a) => a.checkOut,
+      hours: (a) => Number(a.workedHours),
+      status: (a) => statusMap[a.status]?.[0],
+    },
+    canViewAll ? { key: 'employee', dir: 'asc' } : { key: 'date', dir: 'desc' }
+  );
 
   const loadData = async () => {
     try {
@@ -67,7 +92,8 @@ export default function AttendancesPage() {
   };
 
   useEffect(() => {
-    loadData();
+    setLoading(true);
+    loadData().finally(() => setLoading(false));
   }, [selectedDate]);
 
   const openManual = (record?: Attendance) => {
@@ -159,218 +185,158 @@ export default function AttendancesPage() {
   const hasCheckedInToday = Boolean(currentEmpRecord?.checkIn);
   const hasCheckedOutToday = Boolean(currentEmpRecord?.checkOut);
 
+  const selectedEmp = employees.find((e) => String(e.id) === selectedEmployeeId);
+  const who = canViewAll ? (selectedEmp ? `${selectedEmp.firstName} ${selectedEmp.lastName}` : 'l\'employé') : 'vous';
+  const statusLine = hasCheckedOutToday
+    ? `Journée terminée : entrée ${hhmm(currentEmpRecord?.checkIn)}, sortie ${hhmm(currentEmpRecord?.checkOut)}.`
+    : hasCheckedInToday
+      ? `Entrée pointée à ${hhmm(currentEmpRecord?.checkIn)}. Pensez à pointer la sortie.`
+      : `Aucun pointage aujourd'hui pour ${who}.`;
+  const noEmployee = canViewAll && employees.length === 0;
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900">Suivi des Présences</h2>
-          <p className="text-sm text-slate-500 mt-1">Pointage quotidien, télétravail et calcul automatique des heures</p>
-        </div>
+    <Page
+      title="Présences"
+      description="Le pointage quotidien et les heures travaillées. Les heures sont calculées à la sortie."
+      actions={canRecordManual && <Button variant="secondary" icon={ClipboardEdit} onClick={() => openManual()}>Saisir un pointage</Button>}
+    >
+      {error && !showManual && <Notice tone="error" onClose={() => setError('')}>{error}</Notice>}
+      {message && <Notice tone="success" onClose={() => setMessage('')}>{message}</Notice>}
 
-        <div className="flex flex-wrap items-center gap-3">
+      <Panel>
+        <div className="flex flex-wrap items-end gap-4">
           {canViewAll && (
-            <select
-              value={selectedEmployeeId}
-              onChange={(e) => setSelectedEmployeeId(e.target.value)}
-              className="px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white min-w-[210px]"
-            >
-              {employees.length === 0 && <option value="">Aucun employé créé</option>}
-              {employees.map((emp) => (
-                <option key={emp.id} value={emp.id}>
-                  {emp.matricule} — {emp.firstName} {emp.lastName}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            onClick={() => handleCheckIn(false)}
-            disabled={hasCheckedInToday || (canViewAll && employees.length === 0)}
-            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold rounded-lg cursor-pointer"
-          >
-            <LogIn className="w-4 h-4" /> Pointer Entrée
-          </button>
-          <button
-            onClick={() => handleCheckIn(true)}
-            disabled={hasCheckedInToday || (canViewAll && employees.length === 0)}
-            className="flex items-center gap-2 px-4 py-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-sm font-semibold rounded-lg cursor-pointer"
-          >
-            <LogIn className="w-4 h-4" /> Télétravail
-          </button>
-          <button
-            onClick={handleCheckOut}
-            disabled={!hasCheckedInToday || hasCheckedOutToday}
-            className="flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white text-sm font-semibold rounded-lg cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" /> Pointer Sortie
-          </button>
-          {canRecordManual && (
-            <button
-              onClick={() => (showManual ? setShowManual(false) : openManual())}
-              className="flex items-center gap-2 px-4 py-2 border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-semibold rounded-lg cursor-pointer"
-            >
-              {showManual ? <X className="w-4 h-4" /> : <ClipboardEdit className="w-4 h-4" />}
-              {showManual ? 'Fermer' : 'Saisie manuelle'}
-            </button>
-          )}
-        </div>
-      </div>
-
-      {message && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-700">{message}</div>}
-      {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">{error}</div>}
-
-      {showManual && canRecordManual && (
-        <form onSubmit={handleManualSubmit} className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-          <div className="flex items-center gap-2 font-semibold text-slate-900">
-            <ClipboardEdit className="w-5 h-5 text-indigo-600" />
-            <h3>Saisie / correction manuelle d'un pointage</h3>
-          </div>
-          <p className="text-xs text-slate-500">
-            Si un pointage existe déjà pour cet employé à cette date, il sera remplacé.
-          </p>
-          <div className="grid grid-cols-1 md:grid-cols-6 gap-4">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-600 mb-1">Employé *</label>
-              <select
-                required
-                value={manual.employeeId}
-                onChange={(e) => setManual({ ...manual, employeeId: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-              >
-                <option value="">-- Sélectionner --</option>
+            <Field label="Employé" className="w-full sm:w-72">
+              <select value={selectedEmployeeId} onChange={(e) => setSelectedEmployeeId(e.target.value)} className={selectCls}>
+                {employees.length === 0 && <option value="">Aucun employé créé</option>}
                 {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.matricule} — {emp.firstName} {emp.lastName}
-                  </option>
+                  <option key={emp.id} value={emp.id}>{emp.matricule} — {emp.firstName} {emp.lastName}</option>
                 ))}
               </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Date *</label>
+            </Field>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button icon={LogIn} onClick={() => handleCheckIn(false)} disabled={hasCheckedInToday || noEmployee}>
+              Pointer l'entrée
+            </Button>
+            <Button variant="secondary" icon={Home} onClick={() => handleCheckIn(true)} disabled={hasCheckedInToday || noEmployee}>
+              Pointer en télétravail
+            </Button>
+            <Button variant="secondary" icon={LogOut} onClick={handleCheckOut} disabled={!hasCheckedInToday || hasCheckedOutToday || noEmployee}>
+              Pointer la sortie
+            </Button>
+          </div>
+        </div>
+        <p className="text-sm text-slate-500 mt-4">{statusLine}</p>
+      </Panel>
+
+      <DataTable
+        toolbar={
+          canViewAll ? (
+            <div className="flex items-center gap-2">
+              <IconButton icon={ChevronLeft} label="Jour précédent" onClick={() => setSelectedDate(shiftDay(selectedDate, -1))} />
               <input
                 type="date"
-                required
-                value={manual.workDate}
-                onChange={(e) => setManual({ ...manual, workDate: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                aria-label="Date affichée"
+                value={selectedDate}
+                onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
+                className={toolbarControlCls}
               />
+              <IconButton icon={ChevronRight} label="Jour suivant" onClick={() => setSelectedDate(shiftDay(selectedDate, 1))} />
+              {selectedDate !== todayStr && (
+                <Button size="sm" variant="ghost" onClick={() => setSelectedDate(todayStr)}>Revenir à aujourd'hui</Button>
+              )}
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Statut</label>
-              <select
-                value={manual.status}
-                onChange={(e) => setManual({ ...manual, status: e.target.value as AttendanceStatus })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-              >
+          ) : undefined
+        }
+        columns={[
+          { label: 'Employé', sort: 'employee' },
+          { label: 'Date', sort: 'date' },
+          { label: 'Entrée', sort: 'in' },
+          { label: 'Sortie', sort: 'out' },
+          { label: 'Heures', align: 'right', sort: 'hours' },
+          { label: 'Statut', sort: 'status' },
+          ...(canRecordManual ? [{ label: 'Corriger', align: 'right' as const, className: 'w-20' }] : []),
+        ]}
+        loading={loading}
+        table={table}
+        empty={
+          <EmptyState
+            title={`Aucun pointage le ${date(selectedDate)}`}
+            body="Les entrées et sorties pointées ce jour-là apparaîtront ici, avec les heures travaillées."
+            action={canRecordManual && <Button variant="secondary" icon={ClipboardEdit} onClick={() => openManual()}>Saisir un pointage</Button>}
+          />
+        }
+      >
+        {table.rows.map((a) => (
+          <tr key={a.id} className={trCls}>
+            <td className={`${tdCls} font-medium text-slate-900 whitespace-nowrap`}>{a.employeeFullName}</td>
+            <td className={`${tdCls} text-slate-600 whitespace-nowrap`}>{date(a.workDate)}</td>
+            <td className={`${tdCls} text-slate-700 tabular-nums`}>{hhmm(a.checkIn)}</td>
+            <td className={`${tdCls} text-slate-700 tabular-nums`}>{hhmm(a.checkOut)}</td>
+            <td className={`${tdCls} text-right text-slate-900 tabular-nums`}>{a.workedHours} h</td>
+            <td className={tdCls}>
+              <StatusBadge status={a.status} map={statusMap} />
+              {a.note && <div className="text-xs text-slate-500 mt-1">{a.note}</div>}
+            </td>
+            {canRecordManual && (
+              <td className={`${tdCls} text-right`}>
+                <IconButton icon={Pencil} label={`Corriger le pointage de ${a.employeeFullName}`} onClick={() => openManual(a)} />
+              </td>
+            )}
+          </tr>
+        ))}
+      </DataTable>
+
+      <SlideOver
+        open={showManual && canRecordManual}
+        title="Saisie manuelle"
+        description="Crée ou corrige le pointage d'un employé pour une date."
+        onClose={() => setShowManual(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setShowManual(false)}>Annuler</Button>
+            <Button type="submit" form="manual-form">Enregistrer le pointage</Button>
+          </>
+        }
+      >
+        <form id="manual-form" onSubmit={handleManualSubmit} className="space-y-5">
+          {error && <Notice tone="error">{error}</Notice>}
+          <Field label="Employé" required>
+            <select required value={manual.employeeId} onChange={(e) => setManual({ ...manual, employeeId: e.target.value })} className={selectCls}>
+              <option value="">Choisir un employé</option>
+              {employees.map((emp) => (
+                <option key={emp.id} value={emp.id}>{emp.matricule} — {emp.firstName} {emp.lastName}</option>
+              ))}
+            </select>
+          </Field>
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Date" required>
+              <input type="date" required value={manual.workDate} onChange={(e) => setManual({ ...manual, workDate: e.target.value })} className={inputCls} />
+            </Field>
+            <Field label="Statut">
+              <select value={manual.status} onChange={(e) => setManual({ ...manual, status: e.target.value as AttendanceStatus })} className={selectCls}>
                 {(Object.keys(statusLabels) as AttendanceStatus[]).map((st) => (
-                  <option key={st} value={st}>
-                    {statusLabels[st]}
-                  </option>
+                  <option key={st} value={st}>{statusLabels[st]}</option>
                 ))}
               </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Entrée</label>
-              <input
-                type="time"
-                value={manual.checkIn}
-                disabled={manual.status === 'ABSENT' || manual.status === 'ON_LEAVE'}
-                onChange={(e) => setManual({ ...manual, checkIn: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm disabled:opacity-40"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Sortie</label>
-              <input
-                type="time"
-                value={manual.checkOut}
-                disabled={manual.status === 'ABSENT' || manual.status === 'ON_LEAVE'}
-                onChange={(e) => setManual({ ...manual, checkOut: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm disabled:opacity-40"
-              />
-            </div>
-            <div className="md:col-span-6">
-              <label className="block text-xs font-medium text-slate-600 mb-1">Motif / note</label>
-              <input
-                placeholder="ex: Oubli de pointage, badge défectueux..."
-                value={manual.note}
-                onChange={(e) => setManual({ ...manual, note: e.target.value })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg cursor-pointer"
-            >
-              Enregistrer le pointage
-            </button>
-          </div>
-        </form>
-      )}
-
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-        {canViewAll && (
-          <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-            <span className="font-semibold text-slate-900">Feuille de présence du jour</span>
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm"
-            />
-          </div>
-        )}
-
-        <table className="w-full text-left text-sm">
-          <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
-            <tr>
-              <th className="px-6 py-3 font-medium">Employé</th>
-              <th className="px-6 py-3 font-medium">Date</th>
-              <th className="px-6 py-3 font-medium">Entrée</th>
-              <th className="px-6 py-3 font-medium">Sortie</th>
-              <th className="px-6 py-3 font-medium">Heures travaillées</th>
-              <th className="px-6 py-3 font-medium">Statut</th>
-              {canRecordManual && <th className="px-6 py-3 font-medium text-right">Corriger</th>}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200">
-            {records.map((a) => (
-              <tr key={a.id} className="hover:bg-slate-50">
-                <td className="px-6 py-3.5 font-medium text-slate-900">{a.employeeFullName}</td>
-                <td className="px-6 py-3.5 text-slate-600">{a.workDate}</td>
-                <td className="px-6 py-3.5 font-mono text-xs">{a.checkIn || '—'}</td>
-                <td className="px-6 py-3.5 font-mono text-xs">{a.checkOut || '—'}</td>
-                <td className="px-6 py-3.5 font-semibold text-slate-800">{a.workedHours} h</td>
-                <td className="px-6 py-3.5">
-                  <span className={`px-2.5 py-0.5 text-xs font-semibold rounded-full border ${attBadge[a.status]}`}>
-                    {statusLabels[a.status] ?? a.status}
-                  </span>
-                  {a.note && <div className="text-xs text-slate-500 mt-1">{a.note}</div>}
-                </td>
-                {canRecordManual && (
-                  <td className="px-6 py-3.5 text-right">
-                    <button
-                      onClick={() => openManual(a)}
-                      className="text-slate-500 hover:text-indigo-600 p-1 cursor-pointer"
-                      title="Corriger ce pointage"
-                    >
-                      <Pencil className="w-4 h-4" />
-                    </button>
-                  </td>
-                )}
-              </tr>
-            ))}
-            {records.length === 0 && (
-              <tr>
-                <td colSpan={canRecordManual ? 7 : 6} className="px-6 py-6 text-center text-slate-400">
-                  Aucun pointage enregistré pour cette date.
-                </td>
-              </tr>
+            </Field>
+            {manual.status !== 'ABSENT' && manual.status !== 'ON_LEAVE' && (
+              <>
+                <Field label="Entrée">
+                  <input type="time" value={manual.checkIn} onChange={(e) => setManual({ ...manual, checkIn: e.target.value })} className={inputCls} />
+                </Field>
+                <Field label="Sortie">
+                  <input type="time" value={manual.checkOut} onChange={(e) => setManual({ ...manual, checkOut: e.target.value })} className={inputCls} />
+                </Field>
+              </>
             )}
-          </tbody>
-        </table>
-      </div>
-    </div>
+          </div>
+          <Field label="Note">
+            <input placeholder="Motif de la correction" value={manual.note} onChange={(e) => setManual({ ...manual, note: e.target.value })} className={inputCls} />
+          </Field>
+        </form>
+      </SlideOver>
+    </Page>
   );
 }

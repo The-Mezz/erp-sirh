@@ -1,5 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Building2, Briefcase, Plus, Trash2, Pencil, X } from 'lucide-react';
+import { Plus, Trash2, Pencil } from 'lucide-react';
+import {
+  Button, DataTable, EmptyState, Field, IconButton, Notice, Page, SearchInput, SlideOver, Tabs, useTable,
+  inputCls, matches, selectCls, tdCls, textareaCls, trCls, useConfirm,
+} from '../components/ui';
 import api from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Department, Position } from '../types/sirh';
@@ -25,9 +29,13 @@ export default function DepartmentsPage() {
   const [posMax, setPosMax] = useState('');
   // Poste en cours de modification (null = création)
   const [editingPos, setEditingPos] = useState<Position | null>(null);
+  const confirm = useConfirm();
+  const [tab, setTab] = useState<'departments' | 'positions'>('departments');
+  const [query, setQuery] = useState('');
+  const [drawer, setDrawer] = useState<'department' | 'position' | null>(null);
 
+  // `loading` only covers the first load: reloads after a save keep the table on screen.
   const loadData = async () => {
-    setLoading(true);
     try {
       const deptRes = await api.get<Department[]>('/departments');
       setDepartments(deptRes.data);
@@ -64,16 +72,22 @@ export default function DepartmentsPage() {
       setDeptCode('');
       setDeptName('');
       setDeptDesc('');
+      setDrawer(null);
       await loadData();
     } catch (err: any) {
       setError(err.response?.data?.message || 'Erreur lors de la création du département.');
     }
   };
 
-  const handleDeleteDepartment = async (id: number) => {
-    if (!confirm('Supprimer ce département ?')) return;
+  const handleDeleteDepartment = async (d: Department) => {
+    const ok = await confirm({
+      title: `Supprimer le département « ${d.name} » ?`,
+      body: 'La suppression échoue si des employés ou des postes y sont rattachés.',
+      confirmLabel: 'Supprimer le département',
+    });
+    if (!ok) return;
     try {
-      await api.delete(`/departments/${id}`);
+      await api.delete(`/departments/${d.id}`);
       await loadData();
     } catch (err: any) {
       setError(err.response?.data?.message || 'Suppression impossible (département lié à des employés/postes).');
@@ -96,6 +110,7 @@ export default function DepartmentsPage() {
     setPosMin(p.baseSalaryMin != null ? String(p.baseSalaryMin) : '');
     setPosMax(p.baseSalaryMax != null ? String(p.baseSalaryMax) : '');
     setError('');
+    setDrawer('position');
   };
 
   const handleSubmitPosition = async (e: FormEvent) => {
@@ -120,6 +135,7 @@ export default function DepartmentsPage() {
         await api.post('/positions', payload);
       }
       resetPositionForm();
+      setDrawer(null);
       await loadData();
     } catch (err: any) {
       setError(
@@ -130,7 +146,12 @@ export default function DepartmentsPage() {
   };
 
   const handleDeletePosition = async (p: Position) => {
-    if (!confirm(`Supprimer le poste « ${p.title} » ?`)) return;
+    const ok = await confirm({
+      title: `Supprimer le poste « ${p.title} » ?`,
+      body: 'La suppression échoue si le poste est occupé ou lié à une offre.',
+      confirmLabel: 'Supprimer le poste',
+    });
+    if (!ok) return;
     setError('');
     try {
       await api.delete(`/positions/${p.id}`);
@@ -141,253 +162,213 @@ export default function DepartmentsPage() {
     }
   };
 
-  if (loading) return <div className="text-sm text-slate-500">Chargement de la structure organisationnelle...</div>;
+  const shownDepartments = departments.filter((d) => matches(query, d.code, d.name, d.managerFullName, d.description));
+  const shownPositions = positions.filter((p) => matches(query, p.code, p.title, p.departmentName));
+  const deptTable = useTable(
+    shownDepartments,
+    { code: (d) => d.code, name: (d) => d.name, manager: (d) => d.managerFullName },
+    { key: 'name', dir: 'asc' }
+  );
+  const posTable = useTable(
+    shownPositions,
+    {
+      code: (p) => p.code,
+      title: (p) => p.title,
+      department: (p) => p.departmentName,
+      salary: (p) => (p.baseSalaryMin != null ? Number(p.baseSalaryMin) : null),
+    },
+    { key: 'title', dir: 'asc' }
+  );
+  const openCreate = () => {
+    setError('');
+    if (tab === 'departments') setDrawer('department');
+    else {
+      resetPositionForm();
+      setDrawer('position');
+    }
+  };
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900">Départements & Postes</h2>
-        <p className="text-sm text-slate-500 mt-1">Organisation hiérarchique et référentiel des métiers</p>
-      </div>
+    <Page
+      title="Départements & Postes"
+      description="La structure de l'entreprise et le référentiel des métiers, avec leurs fourchettes de salaire."
+      actions={
+        canManage && (
+          <Button icon={Plus} onClick={openCreate}>
+            {tab === 'departments' ? 'Créer un département' : 'Créer un poste'}
+          </Button>
+        )
+      }
+    >
+      {error && !drawer && <Notice tone="error" onClose={() => setError('')}>{error}</Notice>}
 
-      {error && (
-        <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">{error}</div>
+      <Tabs
+        value={tab}
+        onChange={(v) => {
+          setTab(v);
+          setQuery('');
+        }}
+        tabs={[
+          { value: 'departments', label: 'Départements', count: loading ? undefined : departments.length },
+          { value: 'positions', label: 'Postes', count: loading ? undefined : positions.length },
+        ]}
+      />
+
+      {tab === 'departments' ? (
+        <DataTable
+          toolbar={<SearchInput value={query} onChange={setQuery} placeholder="Code, nom ou manager" label="Rechercher un département" />}
+          columns={[
+            { label: 'Code', className: 'w-24', sort: 'code' },
+            { label: 'Département', sort: 'name' },
+            { label: 'Manager', sort: 'manager' },
+            { label: 'Description' },
+            ...(canDelete ? [{ label: 'Actions', align: 'right' as const, className: 'w-20' }] : []),
+          ]}
+          loading={loading}
+          table={deptTable}
+          empty={
+            <EmptyState
+              title={query ? 'Aucun département ne correspond' : 'Aucun département'}
+              body={query ? 'Essayez un autre code ou intitulé.' : 'Créez le premier département pour y rattacher des postes.'}
+              action={
+                query ? (
+                  <Button variant="secondary" onClick={() => setQuery('')}>Effacer la recherche</Button>
+                ) : (
+                  canManage && <Button variant="secondary" icon={Plus} onClick={openCreate}>Créer un département</Button>
+                )
+              }
+            />
+          }
+        >
+          {deptTable.rows.map((d) => (
+            <tr key={d.id} className={trCls}>
+              <td className={`${tdCls} font-mono text-slate-500 whitespace-nowrap`}>{d.code}</td>
+              <td className={`${tdCls} font-medium text-slate-900`}>{d.name}</td>
+              <td className={`${tdCls} text-slate-600`}>{d.managerFullName || '—'}</td>
+              <td className={`${tdCls} text-slate-500 min-w-64 max-w-md`}>{d.description || '—'}</td>
+              {canDelete && (
+                <td className={`${tdCls} text-right`}>
+                  <IconButton icon={Trash2} tone="danger" label={`Supprimer ${d.name}`} onClick={() => handleDeleteDepartment(d)} />
+                </td>
+              )}
+            </tr>
+          ))}
+        </DataTable>
+      ) : (
+        <DataTable
+          toolbar={<SearchInput value={query} onChange={setQuery} placeholder="Code, intitulé ou département" label="Rechercher un poste" />}
+          columns={[
+            { label: 'Code', className: 'w-32', sort: 'code' },
+            { label: 'Poste', sort: 'title' },
+            { label: 'Département', sort: 'department' },
+            { label: 'Fourchette salariale', align: 'right', sort: 'salary' },
+            ...(canManage ? [{ label: 'Actions', align: 'right' as const, className: 'w-24' }] : []),
+          ]}
+          loading={loading}
+          table={posTable}
+          empty={
+            <EmptyState
+              title={query ? 'Aucun poste ne correspond' : 'Aucun poste'}
+              body={query ? 'Essayez un autre code ou intitulé.' : 'Ajoutez un poste pour pouvoir affecter des employés.'}
+              action={
+                query ? (
+                  <Button variant="secondary" onClick={() => setQuery('')}>Effacer la recherche</Button>
+                ) : (
+                  canManage && <Button variant="secondary" icon={Plus} onClick={openCreate}>Créer un poste</Button>
+                )
+              }
+            />
+          }
+        >
+          {posTable.rows.map((p) => (
+            <tr key={p.id} className={trCls}>
+              <td className={`${tdCls} font-mono text-slate-500 whitespace-nowrap`}>{p.code}</td>
+              <td className={`${tdCls} font-medium text-slate-900`}>{p.title}</td>
+              <td className={`${tdCls} text-slate-600`}>{p.departmentName}</td>
+              <td className={`${tdCls} text-right text-slate-700 tabular-nums whitespace-nowrap`}>
+                {p.baseSalaryMin || p.baseSalaryMax
+                  ? `${p.baseSalaryMin ?? '—'} – ${p.baseSalaryMax ?? '—'} MAD`
+                  : <span className="text-slate-400">Non définie</span>}
+              </td>
+              {canManage && (
+                <td className={`${tdCls} text-right whitespace-nowrap`}>
+                  <IconButton icon={Pencil} label={`Modifier ${p.title}`} onClick={() => startEditPosition(p)} />
+                  {canDelete && (
+                    <IconButton icon={Trash2} tone="danger" label={`Supprimer ${p.title}`} onClick={() => handleDeletePosition(p)} />
+                  )}
+                </td>
+              )}
+            </tr>
+          ))}
+        </DataTable>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {canManage && (
-          <form onSubmit={handleCreateDepartment} className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4 h-fit">
-            <div className="flex items-center gap-2 text-slate-900 font-semibold">
-              <Building2 className="w-5 h-5 text-indigo-600" />
-              <h3>Nouveau département</h3>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Code *</label>
-              <input
-                required
-                placeholder="ex: RH, FIN, OPS"
-                value={deptCode}
-                onChange={(e) => setDeptCode(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Intitulé *</label>
-              <input
-                required
-                placeholder="ex: Ressources Humaines"
-                value={deptName}
-                onChange={(e) => setDeptName(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Description</label>
-              <input
-                placeholder="Missions principales..."
-                value={deptDesc}
-                onChange={(e) => setDeptDesc(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-            <button
-              type="submit"
-              className="w-full flex items-center justify-center gap-2 py-2 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg cursor-pointer"
-            >
-              <Plus className="w-4 h-4" /> Ajouter le département
-            </button>
-          </form>
-        )}
+      <SlideOver
+        open={drawer === 'department'}
+        title="Nouveau département"
+        description="Le code apparaît sur les fiches et les rapports."
+        onClose={() => setDrawer(null)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDrawer(null)}>Annuler</Button>
+            <Button type="submit" form="dept-form">Créer le département</Button>
+          </>
+        }
+      >
+        <form id="dept-form" onSubmit={handleCreateDepartment} className="space-y-5">
+          {error && <Notice tone="error">{error}</Notice>}
+          <Field label="Code" required hint="Deux à quatre lettres, par exemple RH ou FIN.">
+            <input required value={deptCode} onChange={(e) => setDeptCode(e.target.value)} className={inputCls} />
+          </Field>
+          <Field label="Intitulé" required>
+            <input required placeholder="Ressources humaines" value={deptName} onChange={(e) => setDeptName(e.target.value)} className={inputCls} />
+          </Field>
+          <Field label="Description">
+            <textarea rows={3} placeholder="Missions principales" value={deptDesc} onChange={(e) => setDeptDesc(e.target.value)} className={textareaCls} />
+          </Field>
+        </form>
+      </SlideOver>
 
-        <div className={`${canManage ? 'lg:col-span-2' : 'lg:col-span-3'} bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden`}>
-          <div className="px-6 py-4 border-b border-slate-200 font-semibold text-slate-900">
-            Liste des départements ({departments.length})
-          </div>
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
-              <tr>
-                <th className="px-6 py-3 font-medium">Code</th>
-                <th className="px-6 py-3 font-medium">Nom</th>
-                <th className="px-6 py-3 font-medium">Manager</th>
-                <th className="px-6 py-3 font-medium">Description</th>
-                {canManage && <th className="px-6 py-3 text-right font-medium">Action</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
+      <SlideOver
+        open={drawer === 'position'}
+        title={editingPos ? `Modifier ${editingPos.title}` : 'Nouveau poste'}
+        description="La fourchette salariale sert de repère lors de la création des contrats."
+        onClose={() => {
+          setDrawer(null);
+          resetPositionForm();
+        }}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => { setDrawer(null); resetPositionForm(); }}>Annuler</Button>
+            <Button type="submit" form="pos-form">{editingPos ? 'Enregistrer' : 'Créer le poste'}</Button>
+          </>
+        }
+      >
+        <form id="pos-form" onSubmit={handleSubmitPosition} className="space-y-5">
+          {error && <Notice tone="error">{error}</Notice>}
+          <Field label="Département" required>
+            <select required value={posDeptId} onChange={(e) => setPosDeptId(e.target.value)} className={selectCls}>
               {departments.map((d) => (
-                <tr key={d.id} className="hover:bg-slate-50">
-                  <td className="px-6 py-3.5 font-mono text-xs font-semibold text-indigo-600">{d.code}</td>
-                  <td className="px-6 py-3.5 font-medium text-slate-900">{d.name}</td>
-                  <td className="px-6 py-3.5 text-slate-600">{d.managerFullName || '—'}</td>
-                  <td className="px-6 py-3.5 text-slate-500">{d.description || '—'}</td>
-                  {canManage && (
-                    <td className="px-6 py-3.5 text-right">
-                      {canDelete ? (
-                        <button
-                          onClick={() => handleDeleteDepartment(d.id)}
-                          className="text-rose-500 hover:text-rose-700 p-1 cursor-pointer"
-                          title="Supprimer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      ) : (
-                        <span className="text-slate-300">—</span>
-                      )}
-                    </td>
-                  )}
-                </tr>
+                <option key={d.id} value={d.id}>{d.code} — {d.name}</option>
               ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {canManage && (
-          <form onSubmit={handleSubmitPosition} className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4 h-fit">
-            <div className="flex items-center gap-2 text-slate-900 font-semibold">
-              <Briefcase className="w-5 h-5 text-indigo-600" />
-              <h3 className="flex-1">{editingPos ? `Modifier ${editingPos.code}` : 'Nouveau poste'}</h3>
-              {editingPos && (
-                <button type="button" onClick={resetPositionForm} className="text-slate-400 hover:text-slate-600 cursor-pointer" title="Annuler">
-                  <X className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Département *</label>
-              <select
-                required
-                value={posDeptId}
-                onChange={(e) => setPosDeptId(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-              >
-                {departments.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.code} — {d.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Code *</label>
-                <input
-                  required
-                  placeholder="DEV-JAVA"
-                  value={posCode}
-                  onChange={(e) => setPosCode(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Intitulé *</label>
-                <input
-                  required
-                  placeholder="Ingénieur Backend"
-                  value={posTitle}
-                  onChange={(e) => setPosTitle(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Salaire Min (MAD)</label>
-                <input
-                  type="number"
-                  placeholder="8000"
-                  value={posMin}
-                  onChange={(e) => setPosMin(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Salaire Max (MAD)</label>
-                <input
-                  type="number"
-                  placeholder="16000"
-                  value={posMax}
-                  onChange={(e) => setPosMax(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              className="w-full flex items-center justify-center gap-2 py-2 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg cursor-pointer"
-            >
-              {editingPos ? (
-                <>
-                  <Pencil className="w-4 h-4" /> Enregistrer les modifications
-                </>
-              ) : (
-                <>
-                  <Plus className="w-4 h-4" /> Ajouter le poste
-                </>
-              )}
-            </button>
-          </form>
-        )}
-
-        <div className={`${canManage ? 'lg:col-span-2' : 'lg:col-span-3'} bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden`}>
-          <div className="px-6 py-4 border-b border-slate-200 font-semibold text-slate-900">
-            Référentiel des postes ({positions.length})
+            </select>
+          </Field>
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Code" required>
+              <input required placeholder="DEV-JAVA" value={posCode} onChange={(e) => setPosCode(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Intitulé" required>
+              <input required placeholder="Ingénieur backend" value={posTitle} onChange={(e) => setPosTitle(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Salaire min. (MAD)">
+              <input type="number" placeholder="8000" value={posMin} onChange={(e) => setPosMin(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Salaire max. (MAD)">
+              <input type="number" placeholder="16000" value={posMax} onChange={(e) => setPosMax(e.target.value)} className={inputCls} />
+            </Field>
           </div>
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
-              <tr>
-                <th className="px-6 py-3 font-medium">Code</th>
-                <th className="px-6 py-3 font-medium">Poste</th>
-                <th className="px-6 py-3 font-medium">Département</th>
-                <th className="px-6 py-3 font-medium text-right">Fourchette salariale</th>
-                {canManage && <th className="px-6 py-3 font-medium text-right">Actions</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {positions.map((p) => (
-                <tr key={p.id} className="hover:bg-slate-50">
-                  <td className="px-6 py-3.5 font-mono text-xs font-semibold text-indigo-600">{p.code}</td>
-                  <td className="px-6 py-3.5 font-medium text-slate-900">{p.title}</td>
-                  <td className="px-6 py-3.5 text-slate-600">{p.departmentName}</td>
-                  <td className="px-6 py-3.5 text-right text-slate-700">
-                    {p.baseSalaryMin || p.baseSalaryMax
-                      ? `${p.baseSalaryMin ?? '—'} - ${p.baseSalaryMax ?? '—'} MAD`
-                      : 'Non définie'}
-                  </td>
-                  {canManage && (
-                    <td className="px-6 py-3.5 text-right whitespace-nowrap">
-                      <button
-                        onClick={() => startEditPosition(p)}
-                        className="text-slate-500 hover:text-indigo-600 p-1 cursor-pointer"
-                        title="Modifier"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      {canDelete && (
-                        <button
-                          onClick={() => handleDeletePosition(p)}
-                          className="text-rose-500 hover:text-rose-700 p-1 cursor-pointer"
-                          title="Supprimer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </td>
-                  )}
-                </tr>
-              ))}
-              {positions.length === 0 && (
-                <tr>
-                  <td colSpan={canManage ? 5 : 4} className="px-6 py-6 text-center text-slate-400">
-                    Aucun poste enregistré pour le moment.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+        </form>
+      </SlideOver>
+    </Page>
   );
 }

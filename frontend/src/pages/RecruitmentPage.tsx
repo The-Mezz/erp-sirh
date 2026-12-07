@@ -1,5 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Briefcase, Plus, Send, Users, UserPlus, X, Save } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { ArrowLeft, Briefcase, CalendarClock, Save, Send, Star, UserPlus } from 'lucide-react';
+import {
+  Badge, Button, DataTable, EmptyState, Field, Notice, Page, Panel, SearchInput, SlideOver, StatusBadge, Tabs,
+  RowLink, date, inputCls, matches, selectCls, tdCls, textareaCls, trCls, useTable, type Tone,
+} from '../components/ui';
 import api from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import type {
@@ -12,16 +17,10 @@ import type {
   Position,
 } from '../types/sirh';
 
-const offerBadge: Record<JobOfferStatus, string> = {
-  DRAFT: 'bg-amber-50 text-amber-700 border-amber-200',
-  PUBLISHED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  CLOSED: 'bg-slate-100 text-slate-600 border-slate-200',
-};
-
-const offerLabel: Record<JobOfferStatus, string> = {
-  DRAFT: 'Brouillon',
-  PUBLISHED: 'Publiée',
-  CLOSED: 'Clôturée',
+const offerMap: Record<JobOfferStatus, [string, Tone]> = {
+  DRAFT: ['Brouillon', 'warn'],
+  PUBLISHED: ['Publiée', 'ok'],
+  CLOSED: ['Clôturée', 'neutral'],
 };
 
 const applicationStatuses: { value: ApplicationStatus; label: string }[] = [
@@ -33,13 +32,13 @@ const applicationStatuses: { value: ApplicationStatus; label: string }[] = [
   { value: 'REJECTED', label: 'Refusée' },
 ];
 
-const appBadge: Record<ApplicationStatus, string> = {
-  NEW: 'bg-sky-50 text-sky-700 border-sky-200',
-  SCREENING: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-  INTERVIEW: 'bg-purple-50 text-purple-700 border-purple-200',
-  OFFER: 'bg-amber-50 text-amber-700 border-amber-200',
-  HIRED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  REJECTED: 'bg-rose-50 text-rose-700 border-rose-200',
+const appTone: Record<ApplicationStatus, Tone> = {
+  NEW: 'neutral',
+  SCREENING: 'accent',
+  INTERVIEW: 'alt',
+  OFFER: 'warn',
+  HIRED: 'ok',
+  REJECTED: 'bad',
 };
 
 interface AppDraft {
@@ -66,7 +65,6 @@ const emptyCandidate = {
   skills: '',
 };
 
-const inputCls = 'w-full px-3 py-2 border border-slate-300 rounded-lg text-sm';
 
 export default function RecruitmentPage() {
   const { hasAnyRole } = useAuth();
@@ -77,6 +75,8 @@ export default function RecruitmentPage() {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [positions, setPositions] = useState<Position[]>([]);
   const [statusFilter, setStatusFilter] = useState<'' | JobOfferStatus>('');
+  const [query, setQuery] = useState('');
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
@@ -98,6 +98,9 @@ export default function RecruitmentPage() {
   const [savingId, setSavingId] = useState<number | null>(null);
   const [showCandidateForm, setShowCandidateForm] = useState(false);
   const [candidate, setCandidate] = useState(emptyCandidate);
+  const [params, setParams] = useSearchParams();
+  const [editingApp, setEditingApp] = useState<JobApplication | null>(null);
+  const creatingOffer = params.has('new') && canManage;
 
   const loadOffers = async () => {
     try {
@@ -111,7 +114,8 @@ export default function RecruitmentPage() {
   };
 
   useEffect(() => {
-    loadOffers();
+    setLoading(true);
+    loadOffers().finally(() => setLoading(false));
   }, [statusFilter]);
 
   useEffect(() => {
@@ -150,6 +154,7 @@ export default function RecruitmentPage() {
       setSalaryRange('');
       setPositionId('');
       setClosingDate('');
+      setParams({});
       flash(status === 'DRAFT' ? 'Offre enregistrée en brouillon.' : 'Offre publiée.');
       await loadOffers();
     } catch (err: any) {
@@ -183,8 +188,25 @@ export default function RecruitmentPage() {
   const viewApplications = async (offer: JobOffer) => {
     setSelectedOffer(offer);
     setShowCandidateForm(false);
+    setParams({ offer: String(offer.id) });
     await loadApplications(offer);
   };
+
+  // Ouvre l'offre indiquée dans l'URL (rafraîchissement, retour arrière)
+  useEffect(() => {
+    const id = params.get('offer');
+    if (!id) {
+      if (selectedOffer) setSelectedOffer(null);
+      return;
+    }
+    if (selectedOffer?.id === Number(id)) return;
+    const offer = offers.find((o) => o.id === Number(id));
+    if (offer) {
+      setSelectedOffer(offer);
+      loadApplications(offer);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params, offers]);
 
   const updateDraft = (id: number, patch: Partial<AppDraft>) =>
     setDrafts((d) => ({ ...d, [id]: { ...d[id], ...patch } }));
@@ -203,6 +225,7 @@ export default function RecruitmentPage() {
       });
       setApplications((list) => list.map((a) => (a.id === app.id ? res.data : a)));
       setDrafts((all) => ({ ...all, [app.id]: toDraft(res.data) }));
+      setEditingApp(null);
       flash(`Candidature de ${app.candidateFullName} mise à jour.`);
     } catch (err: any) {
       setError(err.response?.data?.message || 'Erreur lors de la mise à jour de la candidature.');
@@ -251,397 +274,326 @@ export default function RecruitmentPage() {
     ? positions.filter((p) => p.departmentId === Number(departmentId))
     : positions;
 
-  return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900">Recrutement & Candidatures</h2>
-        <p className="text-sm text-slate-500 mt-1">Publication des offres d'emploi et suivi des candidats</p>
-      </div>
+  const notices = (
+    <>
+      {message && <Notice tone="success" onClose={() => setMessage('')}>{message}</Notice>}
+      {error && <Notice tone="error" onClose={() => setError('')}>{error}</Notice>}
+    </>
+  );
 
-      {message && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-700">{message}</div>}
-      {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">{error}</div>}
+  /* ---------- Vue : création d'une offre ---------- */
+  // Computed before the early returns below so the hook order never changes.
+  const shownOffers = offers.filter((o) => matches(query, o.title, o.departmentName, o.positionTitle, o.location));
+  const table = useTable(
+    shownOffers,
+    {
+      title: (o) => o.title,
+      contract: (o) => o.contractType,
+      city: (o) => o.location,
+      closing: (o) => o.closingDate,
+      status: (o) => offerMap[o.status]?.[0],
+    },
+    { key: 'title', dir: 'asc' }
+  );
 
-      {canManage && (
-        <form onSubmit={handleCreateOffer} className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-          <div className="flex items-center gap-2 font-semibold text-slate-900">
-            <Briefcase className="w-5 h-5 text-indigo-600" />
-            <h3>Nouvelle offre d'emploi</h3>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-600 mb-1">Titre du poste *</label>
-              <input
-                required
-                placeholder="ex: Développeur Full-Stack Java / React"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className={inputCls}
-              />
+  if (creatingOffer) {
+    return (
+      <div className="max-w-3xl space-y-6">
+        <button type="button" onClick={() => setParams({})} className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900 cursor-pointer">
+          <ArrowLeft className="w-4 h-4" /> Recrutement
+        </button>
+        <div>
+          <h2 className="text-2xl font-semibold text-slate-900">Nouvelle offre d'emploi</h2>
+          <p className="text-sm text-slate-500 mt-1">Enregistrez-la en brouillon pour la relire, ou publiez-la directement.</p>
+        </div>
+        {error && <Notice tone="error">{error}</Notice>}
+        <form onSubmit={handleCreateOffer} className="space-y-6">
+          <Panel title="Le poste">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              <Field label="Titre de l'offre" required className="sm:col-span-2">
+                <input required placeholder="Développeur Java confirmé" value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} />
+              </Field>
+              <Field label="Département">
+                <select value={departmentId} onChange={(e) => { setDepartmentId(e.target.value); setPositionId(''); }} className={selectCls}>
+                  <option value="">Aucun</option>
+                  {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </select>
+              </Field>
+              <Field label="Poste du référentiel">
+                <select value={positionId} onChange={(e) => setPositionId(e.target.value)} className={selectCls}>
+                  <option value="">Aucun</option>
+                  {filteredPositions.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
+                </select>
+              </Field>
+              <Field label="Type de contrat" required>
+                <select value={contractType} onChange={(e) => setContractType(e.target.value as ContractType)} className={selectCls}>
+                  {['CDI', 'CDD', 'ANAPEC', 'STAGE', 'FREELANCE'].map((t) => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </Field>
+              <Field label="Ville">
+                <input value={location} onChange={(e) => setLocation(e.target.value)} className={inputCls} />
+              </Field>
+              <Field label="Rémunération" hint="Texte libre, par exemple 12 000 à 15 000 MAD brut.">
+                <input value={salaryRange} onChange={(e) => setSalaryRange(e.target.value)} className={inputCls} />
+              </Field>
+              <Field label="Date de clôture">
+                <input type="date" value={closingDate} onChange={(e) => setClosingDate(e.target.value)} className={inputCls} />
+              </Field>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Contrat *</label>
-              <select
-                value={contractType}
-                onChange={(e) => setContractType(e.target.value as ContractType)}
-                className={`${inputCls} bg-white`}
-              >
-                <option value="CDI">CDI</option>
-                <option value="CDD">CDD</option>
-                <option value="ANAPEC">ANAPEC</option>
-                <option value="STAGE">STAGE</option>
-                <option value="FREELANCE">FREELANCE</option>
-              </select>
+          </Panel>
+          <Panel title="Annonce">
+            <div className="space-y-5">
+              <Field label="Description" required>
+                <textarea required rows={5} value={description} onChange={(e) => setDescription(e.target.value)} className={textareaCls} />
+              </Field>
+              <Field label="Profil recherché">
+                <textarea rows={4} value={requirements} onChange={(e) => setRequirements(e.target.value)} className={textareaCls} />
+              </Field>
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Ville</label>
-              <input value={location} onChange={(e) => setLocation(e.target.value)} className={inputCls} />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Département</label>
-              <select
-                value={departmentId}
-                onChange={(e) => {
-                  setDepartmentId(e.target.value);
-                  setPositionId('');
-                }}
-                className={`${inputCls} bg-white`}
-              >
-                <option value="">-- Aucun --</option>
-                {departments.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Poste</label>
-              <select value={positionId} onChange={(e) => setPositionId(e.target.value)} className={`${inputCls} bg-white`}>
-                <option value="">-- Aucun --</option>
-                {filteredPositions.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Rémunération</label>
-              <input
-                placeholder="10 000 - 14 000 MAD"
-                value={salaryRange}
-                onChange={(e) => setSalaryRange(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Date de clôture</label>
-              <input type="date" value={closingDate} onChange={(e) => setClosingDate(e.target.value)} className={inputCls} />
-            </div>
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-600 mb-1">Description *</label>
-              <textarea
-                required
-                rows={3}
-                placeholder="Missions et contexte du poste..."
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-600 mb-1">Profil recherché</label>
-              <textarea
-                rows={3}
-                placeholder="Compétences, expérience, diplômes..."
-                value={requirements}
-                onChange={(e) => setRequirements(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-          </div>
+          </Panel>
           <div className="flex justify-end gap-2">
-            <button
-              type="submit"
-              value="DRAFT"
-              className="flex items-center gap-2 px-5 py-2 border border-slate-300 text-slate-700 text-sm font-semibold rounded-lg hover:bg-slate-50 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" /> Enregistrer en brouillon
-            </button>
-            <button
-              type="submit"
-              value="PUBLISHED"
-              className="flex items-center gap-2 px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg cursor-pointer"
-            >
-              <Send className="w-4 h-4" /> Publier l'offre
-            </button>
+            <Button variant="secondary" onClick={() => setParams({})}>Annuler</Button>
+            <Button type="submit" variant="secondary" value="DRAFT" icon={Save}>Enregistrer en brouillon</Button>
+            <Button type="submit" value="PUBLISHED" icon={Send}>Publier l'offre</Button>
           </div>
         </form>
-      )}
-
-      <div className="flex items-center justify-between gap-4">
-        <h3 className="font-semibold text-slate-900">Offres ({offers.length})</h3>
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as '' | JobOfferStatus)}
-          className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
-        >
-          <option value="">Tous les statuts</option>
-          <option value="DRAFT">Brouillons</option>
-          <option value="PUBLISHED">Publiées</option>
-          <option value="CLOSED">Clôturées</option>
-        </select>
       </div>
+    );
+  }
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {offers.map((offer) => (
-          <div
-            key={offer.id}
-            className={`bg-white p-6 rounded-xl border shadow-xs flex flex-col justify-between gap-4 ${
-              selectedOffer?.id === offer.id ? 'border-indigo-400 ring-1 ring-indigo-200' : 'border-slate-200'
-            }`}
-          >
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-indigo-50 text-indigo-700">
-                  {offer.contractType} · {offer.location || 'Maroc'}
-                </span>
-                <span className={`px-2.5 py-0.5 text-xs font-semibold rounded-full border ${offerBadge[offer.status]}`}>
-                  {offerLabel[offer.status]}
-                </span>
-              </div>
-              <h3 className="text-lg font-bold text-slate-900 mt-2">{offer.title}</h3>
-              {(offer.departmentName || offer.positionTitle) && (
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {[offer.departmentName, offer.positionTitle].filter(Boolean).join(' · ')}
-                </p>
-              )}
-              <p className="text-sm text-slate-600 mt-1 whitespace-pre-line">{offer.description}</p>
-              {offer.salaryRange && <p className="text-xs font-medium text-slate-500 mt-2">Package : {offer.salaryRange}</p>}
-              {offer.closingDate && <p className="text-xs text-slate-500 mt-1">Clôture : {offer.closingDate}</p>}
-            </div>
-
-            <div className="flex items-center gap-4">
-              {canManage && offer.status === 'DRAFT' && (
-                <button
-                  onClick={() => handlePublish(offer)}
-                  className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600 hover:underline cursor-pointer"
-                >
-                  <Send className="w-4 h-4" /> Publier
-                </button>
-              )}
-              {canHandleApplications && (
-                <button
-                  onClick={() => viewApplications(offer)}
-                  className="flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:underline cursor-pointer"
-                >
-                  <Users className="w-4 h-4" /> Candidatures
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
-        {offers.length === 0 && (
-          <p className="text-sm text-slate-400 md:col-span-2">Aucune offre pour ce filtre.</p>
-        )}
-      </div>
-
-      {selectedOffer && canHandleApplications && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <h3 className="font-semibold text-slate-900">
-              Candidatures — {selectedOffer.title} ({applications.length})
-            </h3>
+  /* ---------- Vue : une offre et son vivier de candidats ---------- */
+  if (selectedOffer && canHandleApplications) {
+    const o = selectedOffer;
+    const draft = editingApp ? drafts[editingApp.id] : null;
+    return (
+      <div className="space-y-6">
+        <button type="button" onClick={() => setParams({})} className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900 cursor-pointer">
+          <ArrowLeft className="w-4 h-4" /> Toutes les offres
+        </button>
+        <header className="flex flex-wrap items-end justify-between gap-4">
+          <div className="min-w-0">
             <div className="flex items-center gap-3">
-              <button
-                onClick={() => setShowCandidateForm(!showCandidateForm)}
-                className="flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:underline cursor-pointer"
-              >
-                {showCandidateForm ? <X className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
-                {showCandidateForm ? 'Annuler' : 'Ajouter un candidat'}
-              </button>
-              <button
-                onClick={() => setSelectedOffer(null)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer"
-                title="Fermer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <h2 className="text-2xl font-semibold text-slate-900">{o.title}</h2>
+              <StatusBadge status={o.status} map={offerMap} />
             </div>
+            <p className="text-sm text-slate-500 mt-1">
+              {[o.contractType, o.location, o.departmentName, o.salaryRange].filter(Boolean).join(', ')}
+              {o.closingDate && `. Clôture le ${date(o.closingDate)}`}
+            </p>
           </div>
+          <div className="flex gap-2">
+            {canManage && o.status === 'DRAFT' && <Button variant="secondary" icon={Send} onClick={() => handlePublish(o)}>Publier</Button>}
+            <Button icon={UserPlus} onClick={() => { setError(''); setShowCandidateForm(true); }}>Ajouter un candidat</Button>
+          </div>
+        </header>
+        {notices}
 
-          {showCandidateForm && (
-            <form onSubmit={handleAddCandidate} className="p-6 border-b border-slate-200 bg-slate-50 space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Prénom *</label>
-                  <input
-                    required
-                    value={candidate.firstName}
-                    onChange={(e) => setCandidate({ ...candidate, firstName: e.target.value })}
-                    className={`${inputCls} bg-white`}
-                  />
+        <div className="grid gap-4 overflow-x-auto pb-2" style={{ gridTemplateColumns: `repeat(${applicationStatuses.length}, minmax(13rem, 1fr))` }}>
+          {applicationStatuses.map(({ value, label }) => {
+            const col = applications.filter((a) => a.status === value);
+            return (
+              <section key={value} className="rounded-xl bg-slate-100 border border-slate-200 flex flex-col min-h-64">
+                <div className="flex items-center justify-between px-3 h-11">
+                  <Badge tone={appTone[value]}>{label}</Badge>
+                  <span className="text-sm text-slate-500 tabular-nums">{col.length}</span>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Nom *</label>
-                  <input
-                    required
-                    value={candidate.lastName}
-                    onChange={(e) => setCandidate({ ...candidate, lastName: e.target.value })}
-                    className={`${inputCls} bg-white`}
-                  />
+                <div className="px-2 pb-2 space-y-2 flex-1">
+                  {col.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => setEditingApp(a)}
+                      className="w-full text-left bg-white rounded-lg border border-slate-200 shadow-xs p-3 hover:border-slate-300 cursor-pointer"
+                    >
+                      <div className="text-sm font-medium text-slate-900 truncate">{a.candidateFullName}</div>
+                      <div className="text-xs text-slate-500 truncate">{a.candidateEmail}</div>
+                      <div className="flex items-center gap-3 mt-2 text-xs text-slate-500">
+                        {a.rating != null && (
+                          <span className="inline-flex items-center gap-1"><Star className="w-3.5 h-3.5" />{a.rating}/5</span>
+                        )}
+                        {a.interviewDate && (
+                          <span className="inline-flex items-center gap-1"><CalendarClock className="w-3.5 h-3.5" />{date(a.interviewDate.slice(0, 10))}</span>
+                        )}
+                        {a.rating == null && !a.interviewDate && <span>Reçue le {date(a.appliedAt?.slice(0, 10))}</span>}
+                      </div>
+                    </button>
+                  ))}
+                  {col.length === 0 && <p className="text-xs text-slate-400 text-center py-6">Aucun candidat</p>}
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Email *</label>
-                  <input
-                    required
-                    type="email"
-                    value={candidate.email}
-                    onChange={(e) => setCandidate({ ...candidate, email: e.target.value })}
-                    className={`${inputCls} bg-white`}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Téléphone</label>
-                  <input
-                    value={candidate.phone}
-                    onChange={(e) => setCandidate({ ...candidate, phone: e.target.value })}
-                    className={`${inputCls} bg-white`}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Lien CV</label>
-                  <input
-                    type="url"
-                    placeholder="https://..."
-                    value={candidate.cvUrl}
-                    onChange={(e) => setCandidate({ ...candidate, cvUrl: e.target.value })}
-                    className={`${inputCls} bg-white`}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">LinkedIn</label>
-                  <input
-                    type="url"
-                    placeholder="https://linkedin.com/in/..."
-                    value={candidate.linkedinUrl}
-                    onChange={(e) => setCandidate({ ...candidate, linkedinUrl: e.target.value })}
-                    className={`${inputCls} bg-white`}
-                  />
-                </div>
-                <div className="md:col-span-3">
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Compétences</label>
-                  <input
-                    placeholder="Java, Spring Boot, React..."
-                    value={candidate.skills}
-                    onChange={(e) => setCandidate({ ...candidate, skills: e.target.value })}
-                    className={`${inputCls} bg-white`}
-                  />
-                </div>
-              </div>
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  className="flex items-center gap-2 px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg cursor-pointer"
-                >
-                  <UserPlus className="w-4 h-4" /> Enregistrer la candidature
-                </button>
-              </div>
-            </form>
-          )}
+              </section>
+            );
+          })}
+        </div>
 
-          {applications.length === 0 ? (
-            <p className="px-6 py-6 text-sm text-slate-400">Aucune candidature reçue pour cette offre.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
-                  <tr>
-                    <th className="px-4 py-3 font-medium">Candidat</th>
-                    <th className="px-4 py-3 font-medium">Statut</th>
-                    <th className="px-4 py-3 font-medium">Entretien</th>
-                    <th className="px-4 py-3 font-medium">Note</th>
-                    <th className="px-4 py-3 font-medium">Commentaires</th>
-                    <th className="px-4 py-3 font-medium text-right"></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {applications.map((a) => {
-                    const d = drafts[a.id] ?? toDraft(a);
-                    return (
-                      <tr key={a.id} className="hover:bg-slate-50 align-top">
-                        <td className="px-4 py-3">
-                          <div className="font-medium text-slate-900">{a.candidateFullName}</div>
-                          <div className="text-xs text-slate-500">{a.candidateEmail}</div>
-                          {a.candidatePhone && <div className="text-xs text-slate-500">{a.candidatePhone}</div>}
-                          <div className="text-xs text-slate-400">Reçue le {a.appliedAt?.slice(0, 10)}</div>
-                          <span className={`inline-block mt-1 px-2 py-0.5 text-[11px] font-semibold rounded-full border ${appBadge[a.status]}`}>
-                            {applicationStatuses.find((s) => s.value === a.status)?.label ?? a.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <select
-                            value={d.status}
-                            onChange={(e) => updateDraft(a.id, { status: e.target.value as ApplicationStatus })}
-                            className="px-2 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
-                          >
-                            {applicationStatuses.map((s) => (
-                              <option key={s.value} value={s.value}>
-                                {s.label}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="px-4 py-3">
-                          <input
-                            type="datetime-local"
-                            value={d.interviewDate}
-                            onChange={(e) => updateDraft(a.id, { interviewDate: e.target.value })}
-                            className="px-2 py-1.5 border border-slate-300 rounded-lg text-sm"
-                          />
-                        </td>
-                        <td className="px-4 py-3">
-                          <select
-                            value={d.rating}
-                            onChange={(e) => updateDraft(a.id, { rating: e.target.value })}
-                            className="px-2 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
-                          >
-                            <option value="">—</option>
-                            {[1, 2, 3, 4, 5].map((n) => (
-                              <option key={n} value={n}>
-                                {'★'.repeat(n)}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="px-4 py-3 w-full min-w-40">
-                          <textarea
-                            rows={2}
-                            value={d.recruiterNotes}
-                            onChange={(e) => updateDraft(a.id, { recruiterNotes: e.target.value })}
-                            className="w-full px-2 py-1.5 border border-slate-300 rounded-lg text-sm"
-                          />
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <button
-                            onClick={() => saveApplication(a)}
-                            title="Enregistrer les modifications"
-                            disabled={!isDirty(a) || savingId === a.id}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                          >
-                            <Save className="w-3.5 h-3.5" />
-                            {savingId === a.id ? '...' : 'OK'}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+        <SlideOver
+          open={!!editingApp && !!draft}
+          title={editingApp?.candidateFullName ?? ''}
+          description={editingApp ? [editingApp.candidateEmail, editingApp.candidatePhone].filter(Boolean).join(' · ') : undefined}
+          onClose={() => setEditingApp(null)}
+          footer={
+            editingApp && (
+              <>
+                <Button variant="secondary" onClick={() => setEditingApp(null)}>Annuler</Button>
+                <Button icon={Save} disabled={!isDirty(editingApp) || savingId === editingApp.id} onClick={() => saveApplication(editingApp)}>
+                  {savingId === editingApp.id ? 'Enregistrement…' : 'Enregistrer'}
+                </Button>
+              </>
+            )
+          }
+        >
+          {editingApp && draft && (
+            <div className="space-y-5">
+              {error && <Notice tone="error">{error}</Notice>}
+              <Field label="Étape">
+                <select value={draft.status} onChange={(e) => updateDraft(editingApp.id, { status: e.target.value as ApplicationStatus })} className={selectCls}>
+                  {applicationStatuses.map((st) => <option key={st.value} value={st.value}>{st.label}</option>)}
+                </select>
+              </Field>
+              <div className="grid grid-cols-2 gap-4">
+                <Field label="Entretien">
+                  <input type="datetime-local" value={draft.interviewDate} onChange={(e) => updateDraft(editingApp.id, { interviewDate: e.target.value })} className={inputCls} />
+                </Field>
+                <Field label="Note (sur 5)">
+                  <select value={draft.rating} onChange={(e) => updateDraft(editingApp.id, { rating: e.target.value })} className={selectCls}>
+                    <option value="">Non notée</option>
+                    {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+                  </select>
+                </Field>
+              </div>
+              <Field label="Commentaires du recruteur">
+                <textarea rows={6} value={draft.recruiterNotes} onChange={(e) => updateDraft(editingApp.id, { recruiterNotes: e.target.value })} className={textareaCls} />
+              </Field>
+              <p className="text-xs text-slate-500">Candidature reçue le {date(editingApp.appliedAt?.slice(0, 10))}.</p>
             </div>
           )}
-        </div>
-      )}
-    </div>
+        </SlideOver>
+
+        <SlideOver
+          open={showCandidateForm}
+          title="Ajouter un candidat"
+          description={`Pour l'offre « ${o.title} ».`}
+          onClose={() => setShowCandidateForm(false)}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setShowCandidateForm(false)}>Annuler</Button>
+              <Button type="submit" form="candidate-form">Ajouter le candidat</Button>
+            </>
+          }
+        >
+          <form id="candidate-form" onSubmit={handleAddCandidate} className="space-y-5">
+            {error && <Notice tone="error">{error}</Notice>}
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="Prénom" required>
+                <input required value={candidate.firstName} onChange={(e) => setCandidate({ ...candidate, firstName: e.target.value })} className={inputCls} />
+              </Field>
+              <Field label="Nom" required>
+                <input required value={candidate.lastName} onChange={(e) => setCandidate({ ...candidate, lastName: e.target.value })} className={inputCls} />
+              </Field>
+            </div>
+            <Field label="E-mail" required>
+              <input type="email" required value={candidate.email} onChange={(e) => setCandidate({ ...candidate, email: e.target.value })} className={inputCls} />
+            </Field>
+            <Field label="Téléphone">
+              <input type="tel" value={candidate.phone} onChange={(e) => setCandidate({ ...candidate, phone: e.target.value })} className={inputCls} />
+            </Field>
+            <Field label="Lien vers le CV">
+              <input type="url" placeholder="https://" value={candidate.cvUrl} onChange={(e) => setCandidate({ ...candidate, cvUrl: e.target.value })} className={inputCls} />
+            </Field>
+            <Field label="LinkedIn">
+              <input type="url" placeholder="https://linkedin.com/in/…" value={candidate.linkedinUrl} onChange={(e) => setCandidate({ ...candidate, linkedinUrl: e.target.value })} className={inputCls} />
+            </Field>
+            <Field label="Compétences">
+              <input placeholder="Java, Spring, SQL" value={candidate.skills} onChange={(e) => setCandidate({ ...candidate, skills: e.target.value })} className={inputCls} />
+            </Field>
+          </form>
+        </SlideOver>
+      </div>
+    );
+  }
+
+  /* ---------- Vue : liste des offres ---------- */
+  return (
+    <Page
+      title="Recrutement"
+      description="Les offres d'emploi et le suivi des candidats, de la réception à l'embauche."
+      actions={canManage && <Button icon={Briefcase} onClick={() => { setError(''); setParams({ new: '' }); }}>Créer une offre</Button>}
+    >
+      {notices}
+      <Tabs
+        value={statusFilter || 'ALL'}
+        onChange={(v) => setStatusFilter(v === 'ALL' ? '' : (v as JobOfferStatus))}
+        tabs={[
+          { value: 'ALL', label: 'Toutes' },
+          { value: 'PUBLISHED', label: 'Publiées' },
+          { value: 'DRAFT', label: 'Brouillons' },
+          { value: 'CLOSED', label: 'Clôturées' },
+        ]}
+      />
+      <DataTable
+        toolbar={<SearchInput value={query} onChange={setQuery} placeholder="Intitulé, département ou ville" label="Rechercher une offre" />}
+        columns={[
+          { label: 'Offre', sort: 'title' },
+          { label: 'Contrat', sort: 'contract' },
+          { label: 'Ville', sort: 'city' },
+          { label: 'Clôture', sort: 'closing' },
+          { label: 'Statut', sort: 'status' },
+          { label: 'Actions', align: 'right' },
+        ]}
+        loading={loading}
+        table={table}
+        empty={
+          query ? (
+            <EmptyState
+              title="Aucune offre ne correspond"
+              body="Essayez un autre intitulé, département ou ville."
+              action={<Button variant="secondary" onClick={() => setQuery('')}>Effacer la recherche</Button>}
+            />
+          ) : statusFilter ? (
+            <EmptyState
+              title="Aucune offre dans cet onglet"
+              body="Les offres changent d'onglet quand elles sont publiées ou clôturées."
+              action={<Button variant="secondary" onClick={() => setStatusFilter('')}>Voir toutes les offres</Button>}
+            />
+          ) : (
+            <EmptyState
+              title="Aucune offre d'emploi"
+              body={canManage ? 'Publiez une offre pour commencer à recevoir des candidatures.' : 'Les offres publiées par les RH apparaîtront ici.'}
+              action={canManage && <Button variant="secondary" icon={Briefcase} onClick={() => setParams({ new: '' })}>Créer une offre</Button>}
+            />
+          )
+        }
+      >
+        {table.rows.map((offer) => (
+          <tr
+            key={offer.id}
+            className={`${trCls} ${canHandleApplications ? 'cursor-pointer' : ''}`}
+            onClick={canHandleApplications ? () => viewApplications(offer) : undefined}
+          >
+            <td className={tdCls}>
+              {canHandleApplications ? (
+                <RowLink onClick={() => viewApplications(offer)}>{offer.title}</RowLink>
+              ) : (
+                <div className="font-medium text-slate-900">{offer.title}</div>
+              )}
+              <div className="text-xs text-slate-500">{[offer.departmentName, offer.positionTitle].filter(Boolean).join(', ') || '—'}</div>
+            </td>
+            <td className={`${tdCls} text-slate-700`}>{offer.contractType}</td>
+            <td className={`${tdCls} text-slate-600`}>{offer.location || '—'}</td>
+            <td className={`${tdCls} text-slate-600 whitespace-nowrap`}>{date(offer.closingDate)}</td>
+            <td className={tdCls}><StatusBadge status={offer.status} map={offerMap} /></td>
+            <td className={`${tdCls} text-right whitespace-nowrap`} onClick={(e) => e.stopPropagation()}>
+              <div className="inline-flex gap-2">
+                {canManage && offer.status === 'DRAFT' && (
+                  <Button size="sm" variant="secondary" icon={Send} onClick={() => handlePublish(offer)}>Publier</Button>
+                )}
+                {canHandleApplications && (
+                  <Button size="sm" variant="ghost" onClick={() => viewApplications(offer)}>Voir les candidats</Button>
+                )}
+              </div>
+            </td>
+          </tr>
+        ))}
+      </DataTable>
+    </Page>
   );
 }

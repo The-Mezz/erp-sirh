@@ -1,5 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ShieldCheck, UserPlus, CheckCircle2, KeyRound, RefreshCw } from 'lucide-react';
+import { KeyRound, RefreshCw, UserPlus } from 'lucide-react';
+import {
+  Badge, Button, DataTable, EmptyState, Field, IconButton, Notice, Page, SearchInput, SlideOver, Tabs,
+  date, inputCls, matches, selectCls, tdCls, trCls, useTable,
+} from '../components/ui';
 import api from '../services/api';
 import type { Employee, RoleName, UserAccount } from '../types/sirh';
 
@@ -40,6 +44,9 @@ export default function UsersPage() {
   const [roleDesc, setRoleDesc] = useState('');
   const [roleGranted, setRoleGranted] = useState<RoleName[]>(['ROLE_EMPLOYEE']);
   const [roleLoading, setRoleLoading] = useState(false);
+  const [tab, setTab] = useState<'accounts' | 'roles'>('accounts');
+  const [drawer, setDrawer] = useState<'account' | 'role' | null>(null);
+  const [query, setQuery] = useState('');
 
   const loadRoles = () => {
     api.get<RoleItem[]>('/auth/roles')
@@ -56,7 +63,7 @@ export default function UsersPage() {
     setAccountsError('');
     api.get<UserAccount[]>('/auth/users')
       .then((res) => setAccounts(res.data))
-      .catch(() => setAccountsError('Impossible de charger la liste des comptes.'))
+      .catch(() => setAccountsError('Impossible de charger la liste des comptes. Réessayez dans un instant.'))
       .finally(() => setAccountsLoading(false));
   };
 
@@ -111,6 +118,8 @@ export default function UsersPage() {
       setRoleLabel('');
       setRoleDesc('');
       setRoleGranted(['ROLE_EMPLOYEE']);
+      setDrawer(null);
+      setTab('roles');
     } catch (err: any) {
       setError(err.response?.data?.message || err.response?.data?.error || 'Impossible de créer le rôle.');
     } finally {
@@ -136,6 +145,7 @@ export default function UsersPage() {
       setPassword('');
       setSelectedEmployeeId('');
       setSelectedRoles(['ROLE_EMPLOYEE']);
+      setDrawer(null);
     } catch (err: any) {
       setError(err.response?.data?.message || 'Impossible de créer le compte utilisateur.');
     } finally {
@@ -143,296 +153,204 @@ export default function UsersPage() {
     }
   };
 
-  return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900">Utilisateurs & Habilitations RBAC</h2>
-        <p className="text-sm text-slate-500 mt-1">Création des rôles, des accès applicatifs et attribution des habilitations</p>
-      </div>
+  const shownAccounts = accounts.filter((a) => matches(query, a.email, a.employeeName, a.employeeMatricule, ...a.roles.map(roleDisplayName)));
+  const systemRoles = rolesList.filter((r) => r.systemRole);
+  const accountsTable = useTable(
+    shownAccounts,
+    {
+      email: (a) => a.email,
+      employee: (a) => a.employeeName,
+      roles: (a) => a.roles.map(roleDisplayName).join(', '),
+      status: (a) => (a.enabled ? 'Actif' : 'Désactivé'),
+      created: (a) => a.createdAt,
+    },
+    { key: 'email', dir: 'asc' }
+  );
+  const rolesTable = useTable(
+    rolesList,
+    { label: (r) => r.label, code: (r) => r.code, type: (r) => (r.systemRole ? 'Système' : 'Personnalisé') },
+    { key: 'label', dir: 'asc' }
+  );
 
-      {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">{error}</div>}
-      {success && (
-        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-700 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4" />
-          <span>{success}</span>
-        </div>
+  const roleCheckbox = (role: RoleItem, checked: boolean, onToggle: () => void) => (
+    <label key={role.code} className="flex items-start gap-3 px-4 py-3 cursor-pointer hover:bg-slate-50">
+      <input type="checkbox" checked={checked} onChange={onToggle} className="mt-0.5 w-4 h-4" />
+      <span className="min-w-0">
+        <span className="block text-sm font-medium text-slate-900">{role.label}</span>
+        {role.description && <span className="block text-xs text-slate-500">{role.description}</span>}
+      </span>
+    </label>
+  );
+
+  return (
+    <Page
+      title="Utilisateurs & Rôles"
+      description="Les comptes de connexion et leurs habilitations. Un rôle personnalisé hérite des accès des rôles système choisis."
+      actions={
+        <Button
+          icon={tab === 'accounts' ? UserPlus : KeyRound}
+          onClick={() => { setError(''); setSuccess(''); setDrawer(tab === 'accounts' ? 'account' : 'role'); }}
+        >
+          {tab === 'accounts' ? 'Créer un compte' : 'Créer un rôle'}
+        </Button>
+      }
+    >
+      {error && !drawer && <Notice tone="error" onClose={() => setError('')}>{error}</Notice>}
+      {success && <Notice tone="success" onClose={() => setSuccess('')}>{success}</Notice>}
+
+      <Tabs
+        value={tab}
+        onChange={(v) => { setTab(v); setQuery(''); }}
+        tabs={[
+          { value: 'accounts', label: 'Comptes', count: accounts.length },
+          { value: 'roles', label: 'Rôles', count: rolesList.length },
+        ]}
+      />
+
+      {tab === 'accounts' ? (
+        <DataTable
+          toolbar={
+            <>
+              <SearchInput value={query} onChange={setQuery} placeholder="E-mail, employé ou rôle" label="Rechercher un compte" />
+              <div className="ml-auto">
+                <IconButton icon={RefreshCw} label="Actualiser la liste" onClick={loadAccounts} />
+              </div>
+            </>
+          }
+          table={accountsTable}
+          columns={[
+            { label: 'E-mail', sort: 'email' },
+            { label: 'Employé lié', sort: 'employee' },
+            { label: 'Rôles', sort: 'roles' },
+            { label: 'Statut', sort: 'status' },
+            { label: 'Créé le', sort: 'created' },
+          ]}
+          loading={accountsLoading}
+          empty={
+            accountsError ? (
+              <EmptyState title="Comptes indisponibles" body={accountsError} action={<Button variant="secondary" onClick={loadAccounts}>Réessayer</Button>} />
+            ) : query ? (
+              <EmptyState
+                title="Aucun compte ne correspond"
+                body="Essayez un autre e-mail ou rôle."
+                action={<Button variant="secondary" onClick={() => setQuery('')}>Effacer la recherche</Button>}
+              />
+            ) : (
+              <EmptyState
+                title="Aucun compte"
+                body="Créez un accès pour chaque collaborateur qui doit se connecter."
+                action={<Button variant="secondary" icon={UserPlus} onClick={() => { setError(''); setSuccess(''); setDrawer('account'); }}>Créer un compte</Button>}
+              />
+            )
+          }
+        >
+          {accountsTable.rows.map((acc) => (
+            <tr key={acc.id} className={trCls}>
+              <td className={`${tdCls} font-medium text-slate-900`}>{acc.email}</td>
+              <td className={`${tdCls} text-slate-600`}>
+                {acc.employeeName ? (
+                  <>
+                    {acc.employeeName} <span className="font-mono text-xs text-slate-400 ml-1">{acc.employeeMatricule}</span>
+                  </>
+                ) : (
+                  <span className="text-slate-400">Compte autonome</span>
+                )}
+              </td>
+              <td className={`${tdCls} text-slate-700`}>{acc.roles.map(roleDisplayName).join(', ')}</td>
+              <td className={tdCls}>{acc.enabled ? <Badge tone="ok">Actif</Badge> : <Badge>Désactivé</Badge>}</td>
+              <td className={`${tdCls} text-slate-500 whitespace-nowrap`}>{acc.createdAt ? date(acc.createdAt.slice(0, 10)) : '—'}</td>
+            </tr>
+          ))}
+        </DataTable>
+      ) : (
+        <DataTable
+          table={rolesTable}
+          columns={[{ label: 'Rôle', sort: 'label' }, { label: 'Code', sort: 'code' }, { label: 'Type', sort: 'type' }, { label: 'Accès' }]}
+        >
+          {rolesTable.rows.map((r) => (
+            <tr key={r.code} className={trCls}>
+              <td className={tdCls}>
+                <div className="font-medium text-slate-900">{r.label}</div>
+                {r.description && <div className="text-xs text-slate-500">{r.description}</div>}
+              </td>
+              <td className={`${tdCls} font-mono text-slate-500 whitespace-nowrap`}>{r.code}</td>
+              <td className={`${tdCls} text-slate-600`}>{r.systemRole ? 'Système' : 'Personnalisé'}</td>
+              <td className={`${tdCls} text-slate-600`}>
+                {r.systemRole ? 'Défini par l\'application' : r.grantedRoles?.length ? `Hérite de ${r.grantedRoles.map(roleDisplayName).join(', ')}` : 'Aucun accès hérité'}
+              </td>
+            </tr>
+          ))}
+        </DataTable>
       )}
 
-      {/* Création d'un nouveau rôle par l'administrateur */}
-      <form onSubmit={handleCreateRole} className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-        <div className="flex items-center gap-2 font-semibold text-slate-900">
-          <KeyRound className="w-5 h-5 text-indigo-600" />
-          <h3>Créer un nouveau rôle (Administrateur)</h3>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Code du rôle *</label>
-            <input
-              type="text"
-              required
-              placeholder="ex. IT_SUPPORT ou ROLE_AUDITOR"
-              value={roleCode}
-              onChange={(e) => setRoleCode(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Intitulé / Libellé *</label>
-            <input
-              type="text"
-              required
-              placeholder="ex. Support Informatique"
-              value={roleLabel}
-              onChange={(e) => setRoleLabel(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Description (optionnel)</label>
-            <input
-              type="text"
-              placeholder="Périmètre d'action du rôle..."
-              value={roleDesc}
-              onChange={(e) => setRoleDesc(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label className="block text-xs font-medium text-slate-600 mb-2">
-            Permissions héritées * <span className="font-normal text-slate-500">(le rôle donne les mêmes accès que les rôles système cochés)</span>
-          </label>
-          <div className="flex flex-wrap gap-2">
-            {rolesList.filter((r) => r.systemRole).map((role) => {
-              const code = role.code as RoleName;
-              const active = roleGranted.includes(code);
-              return (
-                <label
-                  key={role.code}
-                  className={`px-3 py-1.5 rounded-lg border text-xs cursor-pointer flex items-center gap-2 ${
-                    active ? 'border-indigo-600 bg-indigo-50/60 text-indigo-900' : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                  }`}
-                >
-                  <input type="checkbox" checked={active} onChange={() => toggleGranted(code)} className="accent-indigo-600" />
-                  {role.label}
-                </label>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={roleLoading}
-            className="px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-sm font-semibold rounded-lg cursor-pointer"
-          >
-            {roleLoading ? 'Création du rôle...' : 'Ajouter le rôle'}
-          </button>
-        </div>
-      </form>
-
-      <form onSubmit={handleSubmit} className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-5">
-          <div className="flex items-center gap-2 font-semibold text-slate-900">
-            <UserPlus className="w-5 h-5 text-indigo-600" />
-            <h3>Créer un nouvel accès utilisateur</h3>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Associer un employé (optionnel)</label>
-              <select
-                value={selectedEmployeeId}
-                onChange={(e) => handleEmployeeSelect(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-              >
-                <option value="">-- Compte autonome --</option>
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.matricule} — {emp.firstName} {emp.lastName}
-                  </option>
-                ))}
-              </select>
+      <SlideOver
+        open={drawer === 'account'}
+        title="Nouveau compte"
+        description="L'utilisateur se connecte avec cet e-mail et ce mot de passe."
+        onClose={() => setDrawer(null)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDrawer(null)}>Annuler</Button>
+            <Button type="submit" form="account-form" disabled={loading}>{loading ? 'Création…' : 'Créer le compte'}</Button>
+          </>
+        }
+      >
+        <form id="account-form" onSubmit={handleSubmit} className="space-y-5">
+          {error && <Notice tone="error">{error}</Notice>}
+          <Field label="Employé lié" hint="Facultatif. Lier un employé lui donne accès à son espace personnel.">
+            <select value={selectedEmployeeId} onChange={(e) => handleEmployeeSelect(e.target.value)} className={selectCls}>
+              <option value="">Compte autonome</option>
+              {employees.map((emp) => (
+                <option key={emp.id} value={emp.id}>{emp.matricule} — {emp.firstName} {emp.lastName}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="E-mail de connexion" required>
+            <input type="email" required autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} className={inputCls} />
+          </Field>
+          <Field label="Mot de passe initial" required hint="8 caractères au moins. Communiquez-le à l'utilisateur par un canal sûr.">
+            <input type="password" required minLength={8} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
+          </Field>
+          <fieldset>
+            <legend className="text-sm font-medium text-slate-700 mb-1.5">Rôles</legend>
+            <div className="rounded-lg border border-slate-200 divide-y divide-slate-200">
+              {rolesList.map((r) => roleCheckbox(r, selectedRoles.includes(r.code), () => toggleRole(r.code)))}
             </div>
+          </fieldset>
+        </form>
+      </SlideOver>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Email professionnel *</label>
-              <input
-                type="email"
-                required
-                placeholder="prenom.nom@erp-sirh.ma"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
+      <SlideOver
+        open={drawer === 'role'}
+        title="Nouveau rôle"
+        description="Le rôle donne exactement les accès des rôles système cochés."
+        onClose={() => setDrawer(null)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDrawer(null)}>Annuler</Button>
+            <Button type="submit" form="role-form" disabled={roleLoading}>{roleLoading ? 'Création…' : 'Créer le rôle'}</Button>
+          </>
+        }
+      >
+        <form id="role-form" onSubmit={handleCreateRole} className="space-y-5">
+          {error && <Notice tone="error">{error}</Notice>}
+          <Field label="Code" required hint="Lettres majuscules et tirets bas, par exemple AUDITOR.">
+            <input required value={roleCode} onChange={(e) => setRoleCode(e.target.value)} className={`${inputCls} font-mono`} />
+          </Field>
+          <Field label="Intitulé" required>
+            <input required placeholder="Auditeur interne" value={roleLabel} onChange={(e) => setRoleLabel(e.target.value)} className={inputCls} />
+          </Field>
+          <Field label="Description">
+            <input value={roleDesc} onChange={(e) => setRoleDesc(e.target.value)} className={inputCls} />
+          </Field>
+          <fieldset>
+            <legend className="text-sm font-medium text-slate-700 mb-1.5">Accès hérités</legend>
+            <div className="rounded-lg border border-slate-200 divide-y divide-slate-200">
+              {systemRoles.map((r) => roleCheckbox(r, roleGranted.includes(r.code as RoleName), () => toggleGranted(r.code as RoleName)))}
             </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Mot de passe initial *</label>
-              <input
-                type="password"
-                required
-                minLength={8}
-                placeholder="Min. 8 caractères"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-2">Rôles attribués *</label>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {rolesList.filter((r) => r.systemRole).map((role) => {
-                const active = selectedRoles.includes(role.code);
-                return (
-                  <label
-                    key={role.code}
-                    onClick={() => toggleRole(role.code)}
-                    className={`p-3 rounded-lg border cursor-pointer transition flex items-start gap-3 ${
-                      active ? 'border-indigo-600 bg-indigo-50/60' : 'border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    <input type="checkbox" checked={active} onChange={() => {}} className="mt-1 accent-indigo-600" />
-                    <div>
-                      <div className="text-xs font-semibold text-slate-900">
-                        {role.label} ({role.code})
-                      </div>
-                      <div className="text-xs text-slate-500 mt-0.5">{role.description}</div>
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-
-            {rolesList.some((r) => !r.systemRole) && (
-              <div className="mt-4">
-                <p className="text-xs font-semibold uppercase text-indigo-700 mb-2">Rôles personnalisés enregistrés</p>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {rolesList.filter((r) => !r.systemRole).map((r) => {
-                    const active = selectedRoles.includes(r.code);
-                    const granted = r.grantedRoles ?? [];
-                    return (
-                      <label
-                        key={r.code}
-                        title={r.description}
-                        onClick={() => toggleRole(r.code)}
-                        className={`p-3 rounded-lg border cursor-pointer transition flex items-start gap-3 ${
-                          active ? 'border-indigo-600 bg-indigo-50/60' : 'border-slate-200 hover:bg-slate-50'
-                        }`}
-                      >
-                        <input type="checkbox" checked={active} onChange={() => {}} className="mt-1 accent-indigo-600" />
-                        <div>
-                          <div className="text-xs font-semibold text-slate-900">
-                            {r.label} <span className="font-mono">({r.code})</span>
-                          </div>
-                          <div className="text-xs text-slate-500 mt-0.5">
-                            {granted.length > 0
-                              ? `Hérite de : ${granted.join(', ')}`
-                              : 'Aucune permission héritée : ce rôle ne donne aucun accès supplémentaire'}
-                          </div>
-                        </div>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={loading}
-              className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold rounded-lg cursor-pointer"
-            >
-              {loading ? 'Création en cours...' : 'Créer le compte utilisateur'}
-            </button>
-          </div>
-      </form>
-
-      <section className="bg-white rounded-xl border border-slate-200 shadow-xs">
-        <div className="flex items-center justify-between p-6 pb-4">
-          <div className="flex items-center gap-2 font-semibold text-slate-900">
-            <ShieldCheck className="w-5 h-5 text-indigo-600" />
-            <h3>Comptes utilisateurs existants</h3>
-            {!accountsLoading && !accountsError && (
-              <span className="ml-1 px-2 py-0.5 rounded-full bg-slate-100 text-xs font-medium text-slate-600">{accounts.length}</span>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={loadAccounts}
-            title="Actualiser la liste"
-            aria-label="Actualiser la liste"
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
-          >
-            <RefreshCw className={`w-4 h-4 ${accountsLoading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-
-        {accountsError ? (
-          <div className="mx-6 mb-6 p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">{accountsError}</div>
-        ) : accountsLoading && accounts.length === 0 ? (
-          <div className="px-6 pb-6 text-sm text-slate-500">Chargement des comptes...</div>
-        ) : accounts.length === 0 ? (
-          <div className="px-6 pb-6 text-sm text-slate-500">Aucun compte pour le moment. Créez le premier accès avec le formulaire ci-dessus.</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-y border-slate-200">
-                <tr>
-                  <th className="text-left font-semibold px-6 py-3">Email</th>
-                  <th className="text-left font-semibold px-6 py-3">Employé lié</th>
-                  <th className="text-left font-semibold px-6 py-3">Rôles</th>
-                  <th className="text-left font-semibold px-6 py-3">Statut</th>
-                  <th className="text-left font-semibold px-6 py-3">Créé le</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {accounts.map((acc) => (
-                  <tr key={acc.id} className="hover:bg-slate-50">
-                    <td className="px-6 py-3 font-medium text-slate-900">{acc.email}</td>
-                    <td className="px-6 py-3 text-slate-600">
-                      {acc.employeeName ? (
-                        <>
-                          {acc.employeeName} <span className="font-mono text-xs text-indigo-600">{acc.employeeMatricule}</span>
-                        </>
-                      ) : (
-                        <span className="text-slate-400">Compte autonome</span>
-                      )}
-                    </td>
-                    <td className="px-6 py-3">
-                      <div className="flex flex-wrap gap-1">
-                        {acc.roles.map((r) => (
-                          <span key={r} className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-xs text-indigo-800">
-                            {roleDisplayName(r)}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="px-6 py-3">
-                      {acc.enabled ? (
-                        <span className="text-xs font-medium text-emerald-700">Actif</span>
-                      ) : (
-                        <span className="text-xs font-medium text-slate-500">Désactivé</span>
-                      )}
-                    </td>
-                    <td className="px-6 py-3 text-slate-500">
-                      {acc.createdAt ? new Date(acc.createdAt).toLocaleDateString('fr-FR') : '—'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-    </div>
+          </fieldset>
+        </form>
+      </SlideOver>
+    </Page>
   );
 }

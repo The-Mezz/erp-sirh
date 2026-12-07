@@ -12,6 +12,8 @@ export const ROUTE_ACCESS: Record<string, RoleName[] | null> = {
   '/': [...HR_ADMIN, 'ROLE_PAYROLL_MANAGER', 'ROLE_MANAGER'],
   '/departments': HR_ADMIN,
   '/employees': null,
+  // Same roles as GET /api/employees/{id}.
+  '/employees/:id': [...HR_ADMIN, 'ROLE_PAYROLL_MANAGER', 'ROLE_MANAGER'],
   '/contracts': null,
   '/leaves': null,
   '/attendances': null,

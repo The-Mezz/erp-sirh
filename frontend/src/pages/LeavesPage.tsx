@@ -1,15 +1,21 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CalendarPlus, Check, X, CheckCircle2 } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { CalendarDays, CalendarPlus, Check, List, X } from 'lucide-react';
+import { LeaveCalendar } from '../components/LeaveCalendar';
+import {
+  Button, DataTable, EmptyState, Field, Notice, Page, SearchInput, SlideOver, StatusBadge, Tabs,
+  date, dateRange, inputCls, matches, selectCls, tdCls, trCls, useConfirm, useTable, type Tone,
+} from '../components/ui';
 import api from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Employee, LeaveBalance, LeaveRequestItem, LeaveStatus, LeaveType } from '../types/sirh';
 
-const leaveBadge: Record<LeaveStatus, string> = {
-  PENDING: 'bg-amber-50 text-amber-700 border-amber-200',
-  APPROVED_BY_MANAGER: 'bg-sky-50 text-sky-700 border-sky-200',
-  APPROVED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  REJECTED: 'bg-rose-50 text-rose-700 border-rose-200',
-  CANCELLED: 'bg-slate-100 text-slate-600 border-slate-200',
+const statusMap: Record<LeaveStatus, [string, Tone]> = {
+  PENDING: ['En attente', 'warn'],
+  APPROVED_BY_MANAGER: ['Avis manager favorable', 'accent'],
+  APPROVED: ['Approuvé', 'ok'],
+  REJECTED: ['Refusé', 'bad'],
+  CANCELLED: ['Annulé', 'neutral'],
 };
 
 /** Jours ouvrables (tous sauf le dimanche), même règle que le backend. */
@@ -51,6 +57,14 @@ export default function LeavesPage() {
   const [endDate, setEndDate] = useState(defaultLeaveDate);
   const [totalDays, setTotalDays] = useState('1');
   const [reason, setReason] = useState('');
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<'todo' | 'all'>('todo');
+  const [query, setQuery] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [params, setParams] = useSearchParams();
+  const view = params.get('vue') === 'calendrier' ? 'calendar' : 'list';
+  const navigate = useNavigate();
+  const confirm = useConfirm();
 
   const loadData = async () => {
     try {
@@ -80,7 +94,9 @@ export default function LeavesPage() {
         setRequests(reqRes.data);
       }
     } catch {
-      setError('Impossible de charger les données de congés.');
+      setError('Impossible de charger les demandes de congé. Rechargez la page pour réessayer.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -114,7 +130,8 @@ export default function LeavesPage() {
         reason,
       });
       setReason('');
-      setSuccess('Demande de congé enregistrée avec succès.');
+      setOpen(false);
+      setSuccess('Demande de congé envoyée.');
       await loadData();
     } catch (err: any) {
       setError(
@@ -125,7 +142,16 @@ export default function LeavesPage() {
     }
   };
 
-  const handleDecision = async (id: number, endpoint: 'manager-review' | 'hr-approve', approved: boolean) => {
+  const handleDecision = async (r: LeaveRequestItem, endpoint: 'manager-review' | 'hr-approve', approved: boolean) => {
+    const id = r.id;
+    if (!approved) {
+      const ok = await confirm({
+        title: `Refuser la demande de ${r.employeeFullName} ?`,
+        body: `${r.leaveTypeName}, du ${date(r.startDate)} au ${date(r.endDate)} (${r.totalDays} j).`,
+        confirmLabel: 'Refuser la demande',
+      });
+      if (!ok) return;
+    }
     setError('');
     setSuccess('');
     try {
@@ -140,194 +166,224 @@ export default function LeavesPage() {
     }
   };
 
+  const approver = isManager || isHr;
+  const needsMe = (r: LeaveRequestItem) =>
+    (r.status === 'PENDING' && (isManager || isHr)) || (r.status === 'APPROVED_BY_MANAGER' && isHr);
+  const todo = requests.filter(needsMe);
+  const base = approver && tab === 'todo' ? todo : requests;
+  const shown = base.filter((r) => matches(query, r.employeeFullName, r.leaveTypeName));
+  const table = useTable(
+    shown,
+    {
+      employee: (r) => r.employeeFullName,
+      type: (r) => r.leaveTypeName,
+      start: (r) => r.startDate,
+      days: (r) => Number(r.totalDays),
+      status: (r) => statusMap[r.status]?.[0],
+    },
+    { key: 'start', dir: 'desc' }
+  );
+
+  const openCreate = (day?: string) => {
+    setError('');
+    setSuccess('');
+    if (day) {
+      setStartDate(day);
+      setEndDate(day);
+      setTotalDays(computeInclusiveDays(day, day));
+    }
+    setOpen(true);
+  };
+
+  // View modes of the same records: one page, shared search, toggle stays put.
+  const viewToggle = (
+    <div role="radiogroup" aria-label="Affichage" className="inline-flex shrink-0 p-0.5 rounded-lg bg-slate-100 ml-auto">
+      {([['list', 'Liste', List], ['calendar', 'Calendrier', CalendarDays]] as const).map(([value, label, Icon]) => (
+        <button
+          key={value}
+          type="button"
+          role="radio"
+          aria-checked={view === value}
+          onClick={() => setParams(value === 'calendar' ? { vue: 'calendrier' } : {}, { replace: true })}
+          className={`h-8 pointer-coarse:h-11 px-3 rounded-md inline-flex items-center gap-1.5 text-sm cursor-pointer ${
+            view === value ? 'bg-white text-slate-900 shadow-xs font-medium' : 'text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <Icon className="w-4 h-4" strokeWidth={1.75} aria-hidden />
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+  const search = approver ? (
+    <SearchInput value={query} onChange={setQuery} placeholder="Employé ou type de congé" label="Rechercher une demande" />
+  ) : null;
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900">Congés & Absences</h2>
-        <p className="text-sm text-slate-500 mt-1">Soldes annuels, dépôt de demandes et circuit d'approbation</p>
-      </div>
+    <Page
+      title="Congés & Absences"
+      description="Les demandes passent par le manager direct puis par la direction RH. Le dimanche n'est pas compté."
+      actions={<Button icon={CalendarPlus} onClick={() => openCreate()}>Demander un congé</Button>}
+    >
+      {error && !open && <Notice tone="error" onClose={() => setError('')}>{error}</Notice>}
+      {success && <Notice tone="success" onClose={() => setSuccess('')}>{success}</Notice>}
 
-      {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">{error}</div>}
-      {success && (
-        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-700 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4" />
-          <span>{success}</span>
-        </div>
+      {approver && (
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { value: 'todo', label: 'À traiter', count: todo.length },
+            { value: 'all', label: 'Toutes les demandes', count: requests.length },
+          ]}
+        />
       )}
 
-      {/* Soldes annuels */}
-      {balances.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {balances.map((b) => (
-            <div key={b.id} className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-              <p className="text-xs font-semibold text-indigo-600 uppercase">{b.leaveTypeName}</p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">{b.remainingDays} j</p>
-              <p className="text-xs text-slate-500 mt-1">
-                Utilisés : {b.usedDays} j / Alloués : {b.allocatedDays} j
-              </p>
-            </div>
-          ))}
-        </div>
+      {view === 'calendar' ? (
+        <LeaveCalendar
+          requests={shown}
+          toolbar={<>{search}{viewToggle}</>}
+          onCreate={openCreate}
+          onOpen={approver ? (r) => navigate(`/employees/${r.employeeId}`) : undefined}
+        />
+      ) : (
+      <DataTable
+        toolbar={<>{search}{viewToggle}</>}
+        columns={[
+          ...(approver ? [{ label: 'Employé', sort: 'employee' }] : [{ label: 'Type', sort: 'type' }]),
+          { label: 'Période', sort: 'start' },
+          { label: 'Jours', align: 'right' as const, sort: 'days' },
+          { label: 'Statut', sort: 'status' },
+          ...(approver ? [{ label: 'Décision', align: 'right' as const }] : []),
+        ]}
+        loading={loading}
+        table={table}
+        empty={
+          approver && tab === 'todo' && !query ? (
+            <EmptyState
+              title="Rien à traiter"
+              body="Toutes les demandes en attente ont reçu une décision."
+              action={requests.length > 0 && <Button variant="secondary" onClick={() => setTab('all')}>Voir toutes les demandes</Button>}
+            />
+          ) : query ? (
+            <EmptyState
+              title="Aucune demande ne correspond"
+              body="Essayez un autre nom ou type de congé."
+              action={<Button variant="secondary" onClick={() => setQuery('')}>Effacer la recherche</Button>}
+            />
+          ) : (
+            <EmptyState
+              title="Aucune demande de congé"
+              body="Vos demandes et leur avancement apparaîtront ici."
+              action={<Button variant="secondary" icon={CalendarPlus} onClick={() => setOpen(true)}>Demander un congé</Button>}
+            />
+          )
+        }
+      >
+        {table.rows.map((r) => (
+          <tr key={r.id} className={trCls}>
+            {approver ? (
+              <td className={tdCls}>
+                <div className="font-medium text-slate-900 whitespace-nowrap">{r.employeeFullName}</div>
+                <div className="text-xs text-slate-500">{r.leaveTypeName}</div>
+              </td>
+            ) : (
+              <td className={`${tdCls} text-slate-700 whitespace-nowrap`}>{r.leaveTypeName}</td>
+            )}
+            <td className={`${tdCls} text-slate-600 whitespace-nowrap`}>{dateRange(r.startDate, r.endDate)}</td>
+            <td className={`${tdCls} text-right text-slate-900 tabular-nums`}>{r.totalDays} j</td>
+            <td className={tdCls}><StatusBadge status={r.status} map={statusMap} /></td>
+            {approver && (
+              <td className={`${tdCls} text-right whitespace-nowrap`}>
+                <div className="inline-flex gap-2">
+                  {/* « Valider RH » already approves a pending request: HR users skip the manager step. */}
+                  {r.status === 'PENDING' && isManager && !isHr && (
+                    <Button size="sm" variant="secondary" icon={Check} onClick={() => handleDecision(r, 'manager-review', true)}>
+                      Donner un avis favorable
+                    </Button>
+                  )}
+                  {(r.status === 'PENDING' || r.status === 'APPROVED_BY_MANAGER') && isHr && (
+                    <Button size="sm" icon={Check} onClick={() => handleDecision(r, 'hr-approve', true)}>
+                      Valider RH
+                    </Button>
+                  )}
+                  {r.status === 'PENDING' && isManager && (
+                    <Button size="sm" variant="danger-ghost" icon={X} onClick={() => handleDecision(r, 'manager-review', false)}>
+                      Refuser
+                    </Button>
+                  )}
+                </div>
+              </td>
+            )}
+          </tr>
+        ))}
+      </DataTable>
       )}
 
-      {/* Formulaire de demande */}
-      <form onSubmit={handleSubmit} className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-        <div className="flex items-center gap-2 font-semibold text-slate-900">
-          <CalendarPlus className="w-5 h-5 text-indigo-600" />
-          <h3>Nouvelle demande de congé</h3>
-        </div>
-        <div className={`grid grid-cols-1 ${(isManager || isHr) ? 'md:grid-cols-6' : 'md:grid-cols-5'} gap-4`}>
-          {(isManager || isHr) && (
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Employé *</label>
-              <select
-                required
-                value={selectedEmployeeId}
-                onChange={(e) => setSelectedEmployeeId(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-              >
+      <SlideOver
+        open={open}
+        title="Nouvelle demande de congé"
+        description="Le nombre de jours est calculé à partir des dates. Les RH peuvent le réduire pour un jour férié."
+        onClose={() => setOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOpen(false)}>Annuler</Button>
+            <Button type="submit" form="leave-form">Envoyer la demande</Button>
+          </>
+        }
+      >
+        <form id="leave-form" onSubmit={handleSubmit} className="space-y-5">
+          {error && <Notice tone="error">{error}</Notice>}
+          {approver && (
+            <Field label="Employé" required>
+              <select required value={selectedEmployeeId} onChange={(e) => setSelectedEmployeeId(e.target.value)} className={selectCls}>
                 {employees.length === 0 && <option value="">Aucun employé créé</option>}
                 {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.matricule} — {emp.firstName} {emp.lastName}
-                  </option>
+                  <option key={emp.id} value={emp.id}>{emp.matricule} — {emp.firstName} {emp.lastName}</option>
                 ))}
               </select>
-            </div>
+            </Field>
           )}
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Type de congé *</label>
-            <select
-              value={leaveTypeId}
-              onChange={(e) => setLeaveTypeId(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-            >
+          <Field label="Type de congé" required>
+            <select value={leaveTypeId} onChange={(e) => setLeaveTypeId(e.target.value)} className={selectCls}>
               {types.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
+                <option key={t.id} value={t.id}>{t.name}</option>
               ))}
             </select>
+          </Field>
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Du" required>
+              <input type="date" required value={startDate} onChange={(e) => handleStartDateChange(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Au" required>
+              <input type="date" required value={endDate} onChange={(e) => handleEndDateChange(e.target.value)} className={inputCls} />
+            </Field>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Du *</label>
-            <input
-              type="date"
-              required
-              value={startDate}
-              onChange={(e) => handleStartDateChange(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Au *</label>
-            <input
-              type="date"
-              required
-              value={endDate}
-              onChange={(e) => handleEndDateChange(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1" title="Jours ouvrables, dimanche exclu">Jours ouvrables *</label>
-            <input
-              type="number"
-              step="0.5"
-              min="0.5"
-              required
-              value={totalDays}
-              onChange={(e) => setTotalDays(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600 mb-1">Motif</label>
-            <input
-              placeholder="Optionnel..."
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-            />
-          </div>
-        </div>
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg cursor-pointer"
-          >
-            Soumettre la demande
-          </button>
-        </div>
-      </form>
+          <Field label="Jours ouvrables" required hint="Dimanche exclu.">
+            <input type="number" step="0.5" min="0.5" required value={totalDays} onChange={(e) => setTotalDays(e.target.value)} className={inputCls} />
+          </Field>
+          <Field label="Motif">
+            <input placeholder="Facultatif" value={reason} onChange={(e) => setReason(e.target.value)} className={inputCls} />
+          </Field>
 
-      {/* Liste des demandes */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
-            <tr>
-              <th className="px-6 py-3 font-medium">Employé</th>
-              <th className="px-6 py-3 font-medium">Type</th>
-              <th className="px-6 py-3 font-medium">Période</th>
-              <th className="px-6 py-3 font-medium">Jours</th>
-              <th className="px-6 py-3 font-medium">Statut</th>
-              {(isManager || isHr) && <th className="px-6 py-3 font-medium text-right">Validation</th>}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200">
-            {requests.map((r) => (
-              <tr key={r.id} className="hover:bg-slate-50">
-                <td className="px-6 py-3.5 font-medium text-slate-900">{r.employeeFullName}</td>
-                <td className="px-6 py-3.5 text-slate-700">{r.leaveTypeName}</td>
-                <td className="px-6 py-3.5 text-slate-600">
-                  {r.startDate} → {r.endDate}
-                </td>
-                <td className="px-6 py-3.5 font-semibold text-slate-900">{r.totalDays} j</td>
-                <td className="px-6 py-3.5">
-                  <span className={`px-2.5 py-0.5 text-xs font-semibold rounded-full border ${leaveBadge[r.status]}`}>
-                    {r.status}
-                  </span>
-                </td>
-                {(isManager || isHr) && (
-                  <td className="px-6 py-3.5 text-right space-x-2">
-                    {r.status === 'PENDING' && isManager && (
-                      <>
-                        <button
-                          onClick={() => handleDecision(r.id, 'manager-review', true)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-sky-600 text-white rounded-md cursor-pointer"
-                        >
-                          <Check className="w-3.5 h-3.5" /> Avis Mgr
-                        </button>
-                        <button
-                          onClick={() => handleDecision(r.id, 'manager-review', false)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-rose-600 text-white rounded-md cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" /> Refuser
-                        </button>
-                      </>
-                    )}
-                    {(r.status === 'PENDING' || r.status === 'APPROVED_BY_MANAGER') && isHr && (
-                      <button
-                        onClick={() => handleDecision(r.id, 'hr-approve', true)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-emerald-600 text-white rounded-md cursor-pointer"
-                      >
-                        <Check className="w-3.5 h-3.5" /> Valider RH
-                      </button>
-                    )}
-                  </td>
-                )}
-              </tr>
-            ))}
-            {requests.length === 0 && (
-              <tr>
-                <td colSpan={(isManager || isHr) ? 6 : 5} className="px-6 py-6 text-center text-slate-400">
-                  Aucune demande de congé enregistrée.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </div>
+          {balances.length > 0 && (
+            <div className="rounded-lg border border-slate-200">
+              <div className="px-4 py-2.5 text-sm font-medium text-slate-700 border-b border-slate-200">Mes soldes</div>
+              <dl className="divide-y divide-slate-200">
+                {balances.map((b) => (
+                  <div key={b.id} className="flex items-baseline justify-between px-4 py-2.5 text-sm">
+                    <dt className="text-slate-600">{b.leaveTypeName}</dt>
+                    <dd className="tabular-nums">
+                      <span className="font-medium text-slate-900">{b.remainingDays} j</span>
+                      <span className="text-slate-400"> / {b.allocatedDays} j</span>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
+        </form>
+      </SlideOver>
+    </Page>
   );
 }

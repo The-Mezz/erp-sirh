@@ -1,20 +1,27 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { GraduationCap, Plus, Users, UserPlus, X, CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, Plus, UserPlus, X } from 'lucide-react';
+import {
+  Button, DataTable, EmptyState, Field, Notice, Page, SearchInput, SlideOver, StatusBadge, Tabs,
+  RowLink, date, dateRange, inputCls, matches, selectCls, tdCls, trCls, useConfirm, useTable, type Tone,
+} from '../components/ui';
 import api from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Employee, Training, TrainingEnrollment } from '../types/sirh';
 
-const enrollBadge: Record<TrainingEnrollment['status'], string> = {
-  ENROLLED: 'bg-sky-50 text-sky-700 border-sky-200',
-  COMPLETED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  DROPPED: 'bg-slate-100 text-slate-600 border-slate-200',
+const enrollMap: Record<TrainingEnrollment['status'], [string, Tone]> = {
+  ENROLLED: ['Inscrit', 'accent'],
+  COMPLETED: ['Terminé', 'ok'],
+  DROPPED: ['Abandon', 'neutral'],
 };
 
-const enrollLabel: Record<TrainingEnrollment['status'], string> = {
-  ENROLLED: 'Inscrit',
-  COMPLETED: 'Terminé',
-  DROPPED: 'Abandon',
+const trainingMap: Record<Training['status'], [string, Tone]> = {
+  PLANNED: ['Planifiée', 'accent'],
+  ONGOING: ['En cours', 'warn'],
+  COMPLETED: ['Terminée', 'ok'],
+  CANCELLED: ['Annulée', 'neutral'],
 };
+
+const CATEGORIES = ['Technique', 'Management', 'Soft skills', 'Réglementaire', 'Langues'];
 
 export default function TrainingsPage() {
   const { hasAnyRole } = useAuth();
@@ -38,13 +45,21 @@ export default function TrainingsPage() {
   const [enrollments, setEnrollments] = useState<TrainingEnrollment[]>([]);
   const [enrollEmployeeId, setEnrollEmployeeId] = useState('');
   const [myTrainings, setMyTrainings] = useState<TrainingEnrollment[]>([]);
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState<'catalog' | 'mine'>('catalog');
+  const [query, setQuery] = useState('');
+  const [scores, setScores] = useState<Record<number, string>>({});
+  const [loading, setLoading] = useState(true);
+  const confirm = useConfirm();
 
   const loadTrainings = async () => {
     try {
       const res = await api.get<Training[]>('/trainings');
       setTrainings(res.data);
     } catch {
-      setError('Impossible de charger les formations.');
+      setError('Impossible de charger les formations. Rechargez la page pour réessayer.');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -76,6 +91,7 @@ export default function TrainingsPage() {
       });
       setTitle('');
       setTrainer('');
+      setOpen(false);
       flash('Formation ajoutée au catalogue.');
       await loadTrainings();
     } catch (err: any) {
@@ -117,9 +133,16 @@ export default function TrainingsPage() {
   const handleEnrollmentStatus = async (en: TrainingEnrollment, status: TrainingEnrollment['status']) => {
     let params: Record<string, string> = { status };
     if (status === 'COMPLETED') {
-      const score = prompt(`Note obtenue par ${en.employeeFullName} (optionnel) :`, en.score != null ? String(en.score) : '');
-      if (score === null) return;
+      const score = scores[en.id] ?? '';
       if (score.trim()) params = { ...params, score: score.trim().replace(',', '.') };
+    }
+    if (status === 'DROPPED') {
+      const ok = await confirm({
+        title: `Marquer l'abandon de ${en.employeeFullName} ?`,
+        body: selected ? `${en.employeeFullName} ne sera plus compté parmi les participants de « ${selected.title} ».` : undefined,
+        confirmLabel: "Marquer l'abandon",
+      });
+      if (!ok) return;
     }
     setError('');
     try {
@@ -134,240 +157,238 @@ export default function TrainingsPage() {
   const availableEmployees = employees.filter((emp) => !enrolledIds.has(emp.id) && emp.status !== 'TERMINATED');
   const isFull = selected?.maxParticipants != null && enrollments.length >= selected.maxParticipants;
 
+  const shown = trainings.filter((t) => matches(query, t.title, t.trainer, t.category));
+  const table = useTable(
+    shown,
+    {
+      title: (t) => t.title,
+      category: (t) => t.category,
+      start: (t) => t.startDate,
+      seats: (t) => t.maxParticipants,
+      status: (t) => trainingMap[t.status]?.[0],
+    },
+    { key: 'start', dir: 'desc' }
+  );
+  const mine = useTable(
+    myTrainings,
+    { title: (en) => en.trainingTitle, status: (en) => enrollMap[en.status]?.[0], score: (en) => en.score },
+    { key: 'title', dir: 'asc' }
+  );
+  const activeCount = enrollments.filter((en) => en.status !== 'DROPPED').length;
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900">Catalogue des Formations</h2>
-        <p className="text-sm text-slate-500 mt-1">Plan de développement des compétences et sessions internes</p>
-      </div>
+    <Page
+      title="Formations"
+      description="Le catalogue des sessions et l'inscription des collaborateurs."
+      actions={canManage && <Button icon={Plus} onClick={() => { setError(''); setOpen(true); }}>Ajouter une formation</Button>}
+    >
+      {error && !open && !selected && <Notice tone="error" onClose={() => setError('')}>{error}</Notice>}
+      {message && <Notice tone="success" onClose={() => setMessage('')}>{message}</Notice>}
 
-      {message && <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-700">{message}</div>}
-      {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">{error}</div>}
-
-      {canManage && (
-        <form onSubmit={handleCreate} className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-          <div className="flex items-center gap-2 font-semibold text-slate-900">
-            <GraduationCap className="w-5 h-5 text-indigo-600" />
-            <h3>Planifier une session de formation</h3>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-6 gap-4">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-600 mb-1">Intitulé *</label>
-              <input
-                required
-                placeholder="ex: Architecture Microservices Spring Boot"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Formateur</label>
-              <input
-                placeholder="Cabinet / Interne"
-                value={trainer}
-                onChange={(e) => setTrainer(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Début *</label>
-              <input
-                type="date"
-                required
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Fin *</label>
-              <input
-                type="date"
-                required
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Places max</label>
-              <input
-                type="number"
-                min="1"
-                value={maxParticipants}
-                onChange={(e) => setMaxParticipants(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              className="flex items-center gap-2 px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg cursor-pointer"
-            >
-              <Plus className="w-4 h-4" /> Ajouter au catalogue
-            </button>
-          </div>
-        </form>
+      {myTrainings.length > 0 && (
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { value: 'catalog', label: 'Catalogue', count: trainings.length },
+            { value: 'mine', label: 'Mes formations', count: myTrainings.length },
+          ]}
+        />
       )}
 
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
-            <tr>
-              <th className="px-6 py-3 font-medium">Formation</th>
-              <th className="px-6 py-3 font-medium">Catégorie</th>
-              <th className="px-6 py-3 font-medium">Formateur</th>
-              <th className="px-6 py-3 font-medium">Dates</th>
-              <th className="px-6 py-3 font-medium">Statut</th>
-              {canEnroll && <th className="px-6 py-3 font-medium text-right">Participants</th>}
+      {tab === 'mine' && myTrainings.length > 0 ? (
+        <DataTable
+          table={mine}
+          columns={[{ label: 'Formation', sort: 'title' }, { label: 'Statut', sort: 'status' }, { label: 'Note', align: 'right', sort: 'score' }]}
+        >
+          {mine.rows.map((en) => (
+            <tr key={en.id} className={trCls}>
+              <td className={`${tdCls} font-medium text-slate-900`}>{en.trainingTitle}</td>
+              <td className={tdCls}><StatusBadge status={en.status} map={enrollMap} /></td>
+              <td className={`${tdCls} text-right tabular-nums text-slate-700`}>{en.score ?? '—'}</td>
             </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200">
-            {trainings.map((t) => (
-              <tr key={t.id} className="hover:bg-slate-50">
-                <td className="px-6 py-3.5 font-medium text-slate-900">{t.title}</td>
-                <td className="px-6 py-3.5 text-slate-600">{t.category || '—'}</td>
-                <td className="px-6 py-3.5 text-slate-600">{t.trainer || '—'}</td>
-                <td className="px-6 py-3.5 text-slate-600">
-                  {t.startDate} → {t.endDate}
-                </td>
-                <td className="px-6 py-3.5 font-semibold text-indigo-600">{t.status}</td>
-                {canEnroll && (
-                  <td className="px-6 py-3.5 text-right">
-                    <button
-                      onClick={() => openParticipants(t)}
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:underline cursor-pointer"
-                    >
-                      <Users className="w-4 h-4" /> Gérer
-                    </button>
-                  </td>
+          ))}
+        </DataTable>
+      ) : (
+        <DataTable
+          toolbar={<SearchInput value={query} onChange={setQuery} placeholder="Intitulé, formateur, catégorie" label="Rechercher une formation" />}
+          columns={[
+            { label: 'Formation', sort: 'title' },
+            { label: 'Catégorie', sort: 'category' },
+            { label: 'Dates', sort: 'start' },
+            { label: 'Places', align: 'right', sort: 'seats' },
+            { label: 'Statut', sort: 'status' },
+          ]}
+          loading={loading}
+          table={table}
+          empty={
+            query ? (
+              <EmptyState
+                title="Aucune formation ne correspond"
+                body="Essayez un autre intitulé ou formateur."
+                action={<Button variant="secondary" onClick={() => setQuery('')}>Effacer la recherche</Button>}
+              />
+            ) : (
+              <EmptyState
+                title="Aucune formation planifiée"
+                body="Ajoutez une session au catalogue pour y inscrire des collaborateurs."
+                action={canManage && <Button variant="secondary" icon={Plus} onClick={() => setOpen(true)}>Ajouter une formation</Button>}
+              />
+            )
+          }
+        >
+          {table.rows.map((t) => (
+            <tr
+              key={t.id}
+              className={`${trCls} ${canEnroll ? 'cursor-pointer' : ''}`}
+              onClick={canEnroll ? () => openParticipants(t) : undefined}
+            >
+              <td className={tdCls}>
+                {canEnroll ? (
+                  <RowLink onClick={() => openParticipants(t)}>{t.title}</RowLink>
+                ) : (
+                  <div className="font-medium text-slate-900">{t.title}</div>
                 )}
-              </tr>
-            ))}
-            {trainings.length === 0 && (
-              <tr>
-                <td colSpan={canEnroll ? 6 : 5} className="px-6 py-6 text-center text-slate-400">
-                  Aucune formation planifiée.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+                <div className="text-xs text-slate-500">{t.trainer || 'Formateur à définir'}</div>
+              </td>
+              <td className={`${tdCls} text-slate-600`}>{t.category || '—'}</td>
+              <td className={`${tdCls} text-slate-600 whitespace-nowrap`}>{dateRange(t.startDate, t.endDate)}</td>
+              <td className={`${tdCls} text-right text-slate-600 tabular-nums`}>{t.maxParticipants ?? '—'}</td>
+              <td className={tdCls}><StatusBadge status={t.status} map={trainingMap} /></td>
+            </tr>
+          ))}
+        </DataTable>
+      )}
 
-      {selected && canEnroll && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
-            <h3 className="font-semibold text-slate-900">
-              Participants — {selected.title} ({enrollments.length}
-              {selected.maxParticipants != null ? ` / ${selected.maxParticipants}` : ''})
-            </h3>
-            <button onClick={() => setSelected(null)} className="text-slate-400 hover:text-slate-600 cursor-pointer" title="Fermer">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <form onSubmit={handleEnroll} className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-end gap-3">
-            <div className="flex-1 min-w-64">
-              <label className="block text-xs font-medium text-slate-600 mb-1">Inscrire un collaborateur</label>
+      <SlideOver
+        open={!!selected}
+        width="lg"
+        title={selected?.title ?? ''}
+        description={
+          selected
+            ? `${date(selected.startDate)} – ${date(selected.endDate)} · ${activeCount}${selected.maxParticipants != null ? ` / ${selected.maxParticipants}` : ''} participant${activeCount > 1 ? 's' : ''}`
+            : undefined
+        }
+        onClose={() => setSelected(null)}
+      >
+        <div className="space-y-6">
+          {error && <Notice tone="error">{error}</Notice>}
+          <form onSubmit={handleEnroll} className="flex items-end gap-3">
+            <Field label="Inscrire un collaborateur" className="flex-1">
               <select
-                required
                 value={enrollEmployeeId}
                 onChange={(e) => setEnrollEmployeeId(e.target.value)}
                 disabled={isFull}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white disabled:opacity-50"
+                className={selectCls}
               >
-                <option value="">{isFull ? 'Capacité maximale atteinte' : '-- Sélectionner un employé --'}</option>
+                <option value="">{isFull ? 'Session complète' : 'Choisir un collaborateur'}</option>
                 {availableEmployees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.matricule} — {emp.firstName} {emp.lastName}
-                    {emp.departmentName ? ` (${emp.departmentName})` : ''}
-                  </option>
+                  <option key={emp.id} value={emp.id}>{emp.matricule} — {emp.firstName} {emp.lastName}</option>
                 ))}
               </select>
-            </div>
-            <button
-              type="submit"
-              disabled={isFull || !enrollEmployeeId}
-              className="flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <UserPlus className="w-4 h-4" /> Inscrire
-            </button>
+            </Field>
+            <Button type="submit" icon={UserPlus} disabled={!enrollEmployeeId || isFull}>Inscrire</Button>
           </form>
 
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
-              <tr>
-                <th className="px-6 py-3 font-medium">Collaborateur</th>
-                <th className="px-6 py-3 font-medium">Statut</th>
-                <th className="px-6 py-3 font-medium">Note</th>
-                {canManage && <th className="px-6 py-3 font-medium text-right">Suivi</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {enrollments.map((en) => (
-                <tr key={en.id} className="hover:bg-slate-50">
-                  <td className="px-6 py-3.5 font-medium text-slate-900">{en.employeeFullName}</td>
-                  <td className="px-6 py-3.5">
-                    <span className={`px-2.5 py-0.5 text-xs font-semibold rounded-full border ${enrollBadge[en.status]}`}>
-                      {enrollLabel[en.status]}
-                    </span>
-                  </td>
-                  <td className="px-6 py-3.5 text-slate-700">{en.score ?? '—'}</td>
-                  {canManage && (
-                    <td className="px-6 py-3.5 text-right space-x-3 whitespace-nowrap">
-                      {en.status !== 'COMPLETED' && (
-                        <button
-                          onClick={() => handleEnrollmentStatus(en, 'COMPLETED')}
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 hover:underline cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Terminé
-                        </button>
-                      )}
-                      {en.status === 'ENROLLED' && (
-                        <button
-                          onClick={() => handleEnrollmentStatus(en, 'DROPPED')}
-                          className="text-xs font-semibold text-slate-500 hover:underline cursor-pointer"
-                        >
-                          Abandon
-                        </button>
+          <div className="rounded-lg border border-slate-200 overflow-hidden">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200">
+                  <th className="px-4 h-10 text-xs font-medium text-slate-500">Collaborateur</th>
+                  <th className="px-4 h-10 text-xs font-medium text-slate-500">Statut</th>
+                  <th className="px-4 h-10 text-xs font-medium text-slate-500">Note</th>
+                  {canManage && <th className="px-4 h-10 text-xs font-medium text-slate-500 text-right">Suivi</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {enrollments.length === 0 && (
+                  <tr>
+                    <td colSpan={canManage ? 4 : 3} className="px-4 py-8 text-center text-sm text-slate-500">
+                      Personne n'est encore inscrit.
+                    </td>
+                  </tr>
+                )}
+                {enrollments.map((en) => (
+                  <tr key={en.id}>
+                    <td className={`${tdCls} font-medium text-slate-900`}>{en.employeeFullName}</td>
+                    <td className={tdCls}><StatusBadge status={en.status} map={enrollMap} /></td>
+                    <td className={tdCls}>
+                      {canManage && en.status === 'ENROLLED' ? (
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          max="20"
+                          placeholder="Note"
+                          aria-label={`Note de ${en.employeeFullName}`}
+                          value={scores[en.id] ?? ''}
+                          onChange={(e) => setScores({ ...scores, [en.id]: e.target.value })}
+                          className={`${inputCls} h-8 w-20`}
+                        />
+                      ) : (
+                        <span className="tabular-nums text-slate-700">{en.score ?? '—'}</span>
                       )}
                     </td>
-                  )}
-                </tr>
-              ))}
-              {enrollments.length === 0 && (
-                <tr>
-                  <td colSpan={canManage ? 4 : 3} className="px-6 py-6 text-center text-slate-400">
-                    Aucun participant inscrit pour le moment.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                    {canManage && (
+                      <td className={`${tdCls} text-right whitespace-nowrap`}>
+                        {en.status === 'ENROLLED' && (
+                          <div className="inline-flex gap-1">
+                            <Button size="sm" variant="secondary" icon={CheckCircle2} onClick={() => handleEnrollmentStatus(en, 'COMPLETED')}>
+                              Marquer terminé
+                            </Button>
+                            <Button size="sm" variant="danger-ghost" icon={X} onClick={() => handleEnrollmentStatus(en, 'DROPPED')}>
+                              Marquer l'abandon
+                            </Button>
+                          </div>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
-      )}
+      </SlideOver>
 
-      {myTrainings.length > 0 && (
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200 font-semibold text-slate-900">Mes formations</div>
-          <ul className="divide-y divide-slate-200 text-sm">
-            {myTrainings.map((en) => (
-              <li key={en.id} className="px-6 py-3 flex items-center justify-between">
-                <span className="font-medium text-slate-900">{en.trainingTitle}</span>
-                <span className="flex items-center gap-3">
-                  {en.score != null && <span className="text-slate-600">Note : {en.score}</span>}
-                  <span className={`px-2.5 py-0.5 text-xs font-semibold rounded-full border ${enrollBadge[en.status]}`}>
-                    {enrollLabel[en.status]}
-                  </span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </div>
+      <SlideOver
+        open={open}
+        title="Nouvelle formation"
+        description="La session apparaît dans le catalogue dès sa création."
+        onClose={() => setOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOpen(false)}>Annuler</Button>
+            <Button type="submit" form="training-form">Ajouter au catalogue</Button>
+          </>
+        }
+      >
+        <form id="training-form" onSubmit={handleCreate} className="space-y-5">
+          {error && <Notice tone="error">{error}</Notice>}
+          <Field label="Intitulé" required>
+            <input required placeholder="Architecture microservices avec Spring Boot" value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} />
+          </Field>
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Formateur">
+              <input placeholder="Cabinet ou interne" value={trainer} onChange={(e) => setTrainer(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Catégorie">
+              <select value={category} onChange={(e) => setCategory(e.target.value)} className={selectCls}>
+                {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+              </select>
+            </Field>
+            <Field label="Début" required>
+              <input type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Fin" required>
+              <input type="date" required value={endDate} onChange={(e) => setEndDate(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Places">
+              <input type="number" min="1" value={maxParticipants} onChange={(e) => setMaxParticipants(e.target.value)} className={inputCls} />
+            </Field>
+          </div>
+        </form>
+      </SlideOver>
+    </Page>
   );
 }

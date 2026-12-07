@@ -1,14 +1,23 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Calculator, FileDown } from 'lucide-react';
+import {
+  Button, DataTable, EmptyState, Field, IconButton, Notice, Page, SearchInput, SlideOver, StatusBadge, Tabs,
+  RowLink, inputCls, mad, matches, selectCls, tdCls, trCls, useConfirm, useTable, type Tone,
+} from '../components/ui';
 import api from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import type { Employee, Payslip, PayslipStatus } from '../types/sirh';
 
-const payslipBadge: Record<PayslipStatus, string> = {
-  DRAFT: 'bg-amber-50 text-amber-700 border-amber-200',
-  VALIDATED: 'bg-sky-50 text-sky-700 border-sky-200',
-  PAID: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+const statusMap: Record<PayslipStatus, [string, Tone]> = {
+  DRAFT: ['Brouillon', 'warn'],
+  VALIDATED: ['Validé', 'accent'],
+  PAID: ['Payé', 'ok'],
 };
+
+const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const period = (m: number, y: number) => `${MONTHS[m - 1]} ${y}`;
+const money = (v: number | string) =>
+  Number(v).toLocaleString('fr-MA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function PayrollPage() {
   const { hasAnyRole } = useAuth();
@@ -24,14 +33,22 @@ export default function PayrollPage() {
   const [periodYear, setPeriodYear] = useState(String(now.getFullYear()));
   const [bonuses, setBonuses] = useState('0');
   const [overtimePay, setOvertimePay] = useState('0');
+  const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<Payslip | null>(null);
+  const [tab, setTab] = useState<PayslipStatus | 'ALL'>('ALL');
+  const [query, setQuery] = useState('');
+  const [loading, setLoading] = useState(true);
+  const confirm = useConfirm();
 
   const loadData = async () => {
     try {
       const res = await api.get<Payslip[]>('/payslips');
       setPayslips(res.data);
     } catch {
-      const res = await api.get<Payslip[]>('/payslips/me');
+      const res = await api.get<Payslip[]>('/payslips/me').catch(() => ({ data: [] as Payslip[] }));
       setPayslips(res.data);
+    } finally {
+      setLoading(false);
     }
 
     if (canManage) {
@@ -58,6 +75,7 @@ export default function PayrollPage() {
         bonuses: Number(bonuses),
         overtimePay: Number(overtimePay),
       });
+      setOpen(false);
       await loadData();
     } catch (err: any) {
       setError(err.response?.data?.message || 'Erreur lors du calcul du bulletin.');
@@ -86,180 +104,242 @@ export default function PayrollPage() {
     }
   };
 
-  const handleStatus = async (id: number, status: PayslipStatus) => {
+  const handleStatus = async (p: Payslip, status: PayslipStatus) => {
+    if (status === 'PAID') {
+      const ok = await confirm({
+        title: `Marquer payé le bulletin de ${p.employeeFullName} (${period(p.periodMonth, p.periodYear)}) ?`,
+        body: `Net à payer : ${mad(p.netSalary)}. Un bulletin payé est verrouillé et ne peut plus changer de statut.`,
+        confirmLabel: 'Marquer payé',
+        destructive: false,
+      });
+      if (!ok) return;
+    }
+    const id = p.id;
+    setError('');
     try {
       await api.patch(`/payslips/${id}/status?status=${status}`);
+      setDetail(null);
       await loadData();
     } catch (err: any) {
       setError(err.response?.data?.message || 'Erreur de mise à jour.');
     }
   };
 
+  const openGenerate = () => {
+    setError('');
+    setOpen(true);
+  };
+
+  const count = (st: PayslipStatus) => payslips.filter((p) => p.status === st).length;
+  const shown = payslips.filter(
+    (p) => (tab === 'ALL' || p.status === tab) && matches(query, p.employeeFullName, p.employeeMatricule, period(p.periodMonth, p.periodYear))
+  );
+  const deductions = (p: Payslip) =>
+    Number(p.cnssDeduction) + Number(p.amoDeduction) + Number(p.irTaxDeduction) + Number(p.otherDeductions ?? 0);
+  const table = useTable(
+    shown,
+    {
+      employee: (p) => p.employeeFullName,
+      period: (p) => p.periodYear * 100 + p.periodMonth,
+      gross: (p) => Number(p.grossSalary),
+      deductions,
+      net: (p) => Number(p.netSalary),
+      status: (p) => statusMap[p.status]?.[0],
+    },
+    { key: 'period', dir: 'desc' }
+  );
+  const totalNet = shown.reduce((sum, p) => sum + Number(p.netSalary), 0);
+
+  const workflow = (p: Payslip) =>
+    canManage && (
+      <>
+        {p.status === 'DRAFT' && <Button size="sm" variant="secondary" onClick={() => handleStatus(p, 'VALIDATED')}>Valider</Button>}
+        {p.status === 'VALIDATED' && <Button size="sm" variant="secondary" onClick={() => handleStatus(p, 'PAID')}>Marquer payé</Button>}
+      </>
+    );
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900">Paie & Bulletins</h2>
-        <p className="text-sm text-slate-500 mt-1">Calcul automatique Brut → Net (CNSS, AMO, IR) et validation mensuelle</p>
-      </div>
+    <Page
+      title="Paie & Bulletins"
+      description="Calcul du brut au net selon les règles marocaines (CNSS, AMO, IR). Un bulletin passe de brouillon à validé puis payé."
+      actions={
+        canManage && (
+          <Button icon={Calculator} onClick={openGenerate} disabled={employees.length === 0}>
+            Générer un bulletin
+          </Button>
+        )
+      }
+    >
+      {error && !open && <Notice tone="error" onClose={() => setError('')}>{error}</Notice>}
 
-      {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-sm text-rose-700">{error}</div>}
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { value: 'ALL', label: 'Tous', count: payslips.length },
+          { value: 'DRAFT', label: 'Brouillons', count: count('DRAFT') },
+          { value: 'VALIDATED', label: 'Validés', count: count('VALIDATED') },
+          { value: 'PAID', label: 'Payés', count: count('PAID') },
+        ]}
+      />
 
-      {canManage && (
-        <form onSubmit={handleGenerate} className="bg-white p-6 rounded-xl border border-slate-200 shadow-xs space-y-4">
-          <div className="flex items-center gap-2 font-semibold text-slate-900">
-            <Calculator className="w-5 h-5 text-indigo-600" />
-            <h3>Générer un bulletin de paie</h3>
+      <DataTable
+        toolbar={<SearchInput value={query} onChange={setQuery} placeholder="Employé, matricule ou mois" label="Rechercher un bulletin" />}
+        columns={[
+          { label: 'Employé', sort: 'employee' },
+          { label: 'Période', sort: 'period' },
+          { label: 'Brut', align: 'right', sort: 'gross' },
+          { label: 'Retenues', align: 'right', sort: 'deductions' },
+          { label: 'Net à payer', align: 'right', sort: 'net' },
+          { label: 'Statut', sort: 'status' },
+          { label: 'Actions', align: 'right' },
+        ]}
+        loading={loading}
+        table={table}
+        empty={
+          payslips.length === 0 ? (
+            <EmptyState
+              title="Aucun bulletin"
+              body={canManage ? 'Générez un bulletin pour un employé qui a un contrat actif.' : 'Vos bulletins apparaîtront ici chaque mois.'}
+              action={canManage && employees.length > 0 && <Button variant="secondary" icon={Calculator} onClick={openGenerate}>Générer un bulletin</Button>}
+            />
+          ) : (
+            <EmptyState
+              title="Aucun bulletin ne correspond"
+              body="Changez d'onglet ou de recherche."
+              action={<Button variant="secondary" onClick={() => { setQuery(''); setTab('ALL'); }}>Effacer les filtres</Button>}
+            />
+          )
+        }
+        footer={
+          shown.length > 0 && (
+            <div className="text-right">
+              Total net {query || tab !== 'ALL' ? 'filtré' : ''}
+              <span className="text-slate-900 font-medium tabular-nums ml-2">{mad(totalNet)}</span>
+            </div>
+          )
+        }
+      >
+        {table.rows.map((p) => (
+          <tr key={p.id} className={`${trCls} cursor-pointer`} onClick={() => setDetail(p)}>
+            <td className={tdCls}>
+              <span className="whitespace-nowrap"><RowLink onClick={() => setDetail(p)}>{p.employeeFullName}</RowLink></span>
+              <div className="text-xs font-mono text-slate-500">{p.employeeMatricule}</div>
+            </td>
+            <td className={`${tdCls} text-slate-700 whitespace-nowrap capitalize`}>{period(p.periodMonth, p.periodYear)}</td>
+            <td className={`${tdCls} text-right text-slate-700 tabular-nums whitespace-nowrap`}>{money(p.grossSalary)}</td>
+            <td className={`${tdCls} text-right text-slate-500 tabular-nums whitespace-nowrap`}>
+              −{money(deductions(p))}
+            </td>
+            <td className={`${tdCls} text-right text-slate-900 font-medium tabular-nums whitespace-nowrap`}>{mad(p.netSalary)}</td>
+            <td className={tdCls}><StatusBadge status={p.status} map={statusMap} /></td>
+            <td className={`${tdCls} text-right whitespace-nowrap`} onClick={(e) => e.stopPropagation()}>
+              <div className="inline-flex items-center gap-2">
+                {workflow(p)}
+                <IconButton
+                  icon={FileDown}
+                  label={downloadingId === p.id ? 'Téléchargement…' : `Télécharger le PDF de ${p.employeeFullName}`}
+                  onClick={() => handleDownloadPdf(p)}
+                  disabled={downloadingId === p.id}
+                />
+              </div>
+            </td>
+          </tr>
+        ))}
+      </DataTable>
+
+      <SlideOver
+        open={!!detail}
+        title={detail ? detail.employeeFullName : ''}
+        description={detail ? `Bulletin de ${period(detail.periodMonth, detail.periodYear)} · ${detail.employeeMatricule}` : undefined}
+        onClose={() => setDetail(null)}
+        footer={
+          detail && (
+            <>
+              {workflow(detail)}
+              <Button icon={FileDown} onClick={() => handleDownloadPdf(detail)} disabled={downloadingId === detail.id}>
+                Télécharger le PDF
+              </Button>
+            </>
+          )
+        }
+      >
+        {detail && (
+          <div className="space-y-6">
+            <div className="flex items-center justify-between">
+              <StatusBadge status={detail.status} map={statusMap} />
+              {detail.paymentDate && <span className="text-sm text-slate-500">Payé le {new Date(detail.paymentDate).toLocaleDateString('fr-FR')}</span>}
+            </div>
+            <div>
+              <p className="text-sm text-slate-500">Net à payer</p>
+              <p className="text-3xl font-semibold text-slate-900 tabular-nums mt-1">{mad(detail.netSalary)}</p>
+            </div>
+            <dl className="rounded-lg border border-slate-200 divide-y divide-slate-200 text-sm">
+              {[
+                ['Salaire de base', detail.baseSalary, false],
+                ['Primes', detail.bonuses, false],
+                ['Heures supplémentaires', detail.overtimePay, false],
+                ['Salaire brut', detail.grossSalary, 'total'],
+                ['CNSS (4,48 %)', detail.cnssDeduction, true],
+                ['AMO (2,26 %)', detail.amoDeduction, true],
+                ['Impôt sur le revenu', detail.irTaxDeduction, true],
+                ['Autres retenues', detail.otherDeductions ?? 0, true],
+              ].map(([label, value, kind]) => (
+                <div key={label as string} className={`flex justify-between px-4 py-2.5 ${kind === 'total' ? 'bg-slate-50 font-medium text-slate-900' : 'text-slate-700'}`}>
+                  <dt>{label as string}</dt>
+                  <dd className="tabular-nums">{kind === true ? '−' : ''}{money(value as number)}</dd>
+                </div>
+              ))}
+              <div className="flex justify-between px-4 py-3 font-semibold text-slate-900">
+                <dt>Net à payer</dt>
+                <dd className="tabular-nums">{money(detail.netSalary)}</dd>
+              </div>
+            </dl>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-6 gap-4">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium text-slate-600 mb-1">Employé *</label>
-              <select
-                value={employeeId}
-                onChange={(e) => setEmployeeId(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-              >
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.matricule} — {emp.firstName} {emp.lastName}
-                  </option>
+        )}
+      </SlideOver>
+
+      <SlideOver
+        open={open}
+        title="Générer un bulletin"
+        description="Le salaire de base vient du contrat actif de l'employé."
+        onClose={() => setOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOpen(false)}>Annuler</Button>
+            <Button type="submit" form="payslip-form">Calculer le bulletin</Button>
+          </>
+        }
+      >
+        <form id="payslip-form" onSubmit={handleGenerate} className="space-y-5">
+          {error && <Notice tone="error">{error}</Notice>}
+          <Field label="Employé" required>
+            <select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} className={selectCls}>
+              {employees.map((emp) => (
+                <option key={emp.id} value={emp.id}>{emp.matricule} — {emp.firstName} {emp.lastName}</option>
+              ))}
+            </select>
+          </Field>
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Mois" required>
+              <select value={periodMonth} onChange={(e) => setPeriodMonth(e.target.value)} className={`${selectCls} capitalize`}>
+                {MONTHS.map((m, i) => (
+                  <option key={m} value={i + 1}>{m}</option>
                 ))}
               </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Mois (1-12)</label>
-              <input
-                type="number"
-                min="1"
-                max="12"
-                required
-                value={periodMonth}
-                onChange={(e) => setPeriodMonth(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Année</label>
-              <input
-                type="number"
-                required
-                value={periodYear}
-                onChange={(e) => setPeriodYear(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Primes (MAD)</label>
-              <input
-                type="number"
-                step="0.01"
-                value={bonuses}
-                onChange={(e) => setBonuses(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Heures Sup (MAD)</label>
-              <input
-                type="number"
-                step="0.01"
-                value={overtimePay}
-                onChange={(e) => setOvertimePay(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg cursor-pointer"
-            >
-              Calculer & Générer
-            </button>
+            </Field>
+            <Field label="Année" required>
+              <input type="number" required value={periodYear} onChange={(e) => setPeriodYear(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Primes (MAD)">
+              <input type="number" step="0.01" value={bonuses} onChange={(e) => setBonuses(e.target.value)} className={inputCls} />
+            </Field>
+            <Field label="Heures sup. (MAD)">
+              <input type="number" step="0.01" value={overtimePay} onChange={(e) => setOvertimePay(e.target.value)} className={inputCls} />
+            </Field>
           </div>
         </form>
-      )}
-
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
-            <tr>
-              <th className="px-6 py-3 font-medium">Employé</th>
-              <th className="px-6 py-3 font-medium">Période</th>
-              <th className="px-6 py-3 font-medium text-right">Salaire Brut</th>
-              <th className="px-6 py-3 font-medium text-right">CNSS + AMO</th>
-              <th className="px-6 py-3 font-medium text-right">IR</th>
-              <th className="px-6 py-3 font-medium text-right">Net à Payer</th>
-              <th className="px-6 py-3 font-medium">Statut</th>
-              <th className="px-6 py-3 font-medium text-right">PDF</th>
-              {canManage && <th className="px-6 py-3 font-medium text-right">Workflow</th>}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200">
-            {payslips.map((p) => (
-              <tr key={p.id} className="hover:bg-slate-50">
-                <td className="px-6 py-3.5">
-                  <div className="font-medium text-slate-900">{p.employeeFullName}</div>
-                  <div className="text-xs font-mono text-slate-500">{p.employeeMatricule}</div>
-                </td>
-                <td className="px-6 py-3.5 font-medium text-slate-700">
-                  {String(p.periodMonth).padStart(2, '0')}/{p.periodYear}
-                </td>
-                <td className="px-6 py-3.5 text-right text-slate-700">
-                  {Number(p.grossSalary).toLocaleString('fr-MA', { minimumFractionDigits: 2 })} MAD
-                </td>
-                <td className="px-6 py-3.5 text-right text-rose-600">
-                  -{(Number(p.cnssDeduction) + Number(p.amoDeduction)).toLocaleString('fr-MA', { minimumFractionDigits: 2 })}
-                </td>
-                <td className="px-6 py-3.5 text-right text-rose-600">
-                  -{Number(p.irTaxDeduction).toLocaleString('fr-MA', { minimumFractionDigits: 2 })}
-                </td>
-                <td className="px-6 py-3.5 text-right font-bold text-emerald-700">
-                  {Number(p.netSalary).toLocaleString('fr-MA', { minimumFractionDigits: 2 })} MAD
-                </td>
-                <td className="px-6 py-3.5">
-                  <span className={`px-2.5 py-0.5 text-xs font-semibold rounded-full border ${payslipBadge[p.status]}`}>
-                    {p.status}
-                  </span>
-                </td>
-                <td className="px-6 py-3.5 text-right">
-                  <button
-                    onClick={() => handleDownloadPdf(p)}
-                    disabled={downloadingId === p.id}
-                    title="Télécharger le bulletin PDF"
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:underline cursor-pointer disabled:opacity-50"
-                  >
-                    <FileDown className="w-4 h-4" />
-                    {downloadingId === p.id ? '...' : 'PDF'}
-                  </button>
-                </td>
-                {canManage && (
-                  <td className="px-6 py-3.5 text-right space-x-2">
-                    {p.status === 'DRAFT' && (
-                      <button
-                        onClick={() => handleStatus(p.id, 'VALIDATED')}
-                        className="text-xs font-semibold text-sky-600 hover:underline cursor-pointer"
-                      >
-                        Valider
-                      </button>
-                    )}
-                    {p.status === 'VALIDATED' && (
-                      <button
-                        onClick={() => handleStatus(p.id, 'PAID')}
-                        className="text-xs font-semibold text-emerald-600 hover:underline cursor-pointer"
-                      >
-                        Marquer Payé
-                      </button>
-                    )}
-                  </td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {payslips.length === 0 && (
-          <p className="px-6 py-6 text-center text-sm text-slate-400">Aucun bulletin de paie pour le moment.</p>
-        )}
-      </div>
-    </div>
+      </SlideOver>
+    </Page>
   );
 }
